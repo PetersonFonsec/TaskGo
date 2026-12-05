@@ -1,3 +1,4 @@
+import { participantWhere } from '../../policies/order-access.policy';
 import { NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { IQueryHandler, QueryHandler } from '@nestjs/cqrs';
@@ -50,9 +51,9 @@ export class GetOrderDetailsHandler
     private readonly configService: ConfigService,
   ) {}
 
-  async execute({ id, viewer }: GetOrderDetailsQuery) {
-    const order = await this.prisma.order.findUnique({
-      where: { id },
+  async execute({ id, actor }: GetOrderDetailsQuery) {
+    const order = await this.prisma.order.findFirst({
+      where: participantWhere(id, actor),
       select: {
         id: true,
         status: true,
@@ -128,8 +129,7 @@ export class GetOrderDetailsHandler
       },
     });
 
-    if (!order)
-      throw new NotFoundException(`Pedido ${id.toString()} não encontrado`);
+    if (!order) throw new NotFoundException('Pedido não encontrado');
 
     const openDispute = await this.prisma.orderDispute.findFirst({
       where: { orderId: id, status: { in: ['OPEN', 'UNDER_REVIEW'] } },
@@ -146,7 +146,7 @@ export class GetOrderDetailsHandler
     const acceptedAt =
       order.orderTimeline.findLast(({ event }) => event === 'ACCEPTED')
         ?.createdAt ?? null;
-    const isProvider = viewer === 'PRESTADOR';
+    const isProvider = actor.role === 'PRESTADOR';
     const {
       lat = null,
       lng = null,

@@ -84,13 +84,8 @@ export class OrderController {
     @Param('id', ParseBigIntPipe) id: bigint,
     @User() user: AuthenticatedIdentity,
   ) {
-    await this.participant(id, user);
-    return this.queryBus.execute(
-      new GetOrderDetailsQuery(
-        id,
-        user.role === 'PRESTADOR' ? 'PRESTADOR' : 'CLIENTE',
-      ),
-    );
+    this.identity(user);
+    return this.queryBus.execute(new GetOrderDetailsQuery(id, user));
   }
 
   @Get(':id/summary')
@@ -98,8 +93,8 @@ export class OrderController {
     @Param('id', ParseBigIntPipe) id: bigint,
     @User() user: AuthenticatedIdentity,
   ) {
-    await this.participant(id, user);
-    return this.queryBus.execute(new GetOrderSummaryQuery(id));
+    this.identity(user);
+    return this.queryBus.execute(new GetOrderSummaryQuery(id, user));
   }
 
   @Get('client/:clientId')
@@ -247,20 +242,6 @@ export class OrderController {
     if (!user?.id) throw new UnauthorizedException();
     if (role && user.role !== role) throw new ForbiddenException();
     return user;
-  }
-
-  private async participant(id: bigint, user: AuthenticatedIdentity) {
-    this.identity(user);
-    const order = await this.prisma.order.findFirst({
-      where: {
-        id,
-        ...(user.role === 'CLIENTE'
-          ? { clientId: BigInt(user.id) }
-          : { service: { providerId: BigInt(user.id) } }),
-      },
-      select: { id: true },
-    });
-    if (!order) throw new ForbiddenException();
   }
 
   private async transition(

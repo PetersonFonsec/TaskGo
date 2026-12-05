@@ -48,14 +48,12 @@ describe('Order authorization', () => {
     );
     expect(queries.execute).not.toHaveBeenCalled();
   });
-  it('denies nonparticipant detail and summary access', async () => {
-    await expect(controller.findOne(10n, client)).rejects.toThrow(
-      ForbiddenException,
-    );
-    await expect(controller.getSummary(10n, provider)).rejects.toThrow(
-      ForbiddenException,
-    );
-    expect(queries.execute).not.toHaveBeenCalled();
+  it('passes authenticated identity to the read use cases', async () => {
+    await controller.findOne(10n, client);
+    await controller.getSummary(10n, provider);
+    expect(queries.execute.mock.calls[0][0].actor).toEqual(client);
+    expect(queries.execute.mock.calls[1][0].actor).toEqual(provider);
+    expect(db.order.findFirst).not.toHaveBeenCalled();
   });
   it('replaces forged client identity on create', () => {
     controller.create(
@@ -94,8 +92,8 @@ describe('Order authorization', () => {
     db.order.findFirst.mockResolvedValue({ id: 1n });
     await controller.findOne(1n, provider);
     await controller.findOne(1n, client);
-    expect(queries.execute.mock.calls[0][0].viewer).toBe('PRESTADOR');
-    expect(queries.execute.mock.calls[1][0].viewer).toBe('CLIENTE');
+    expect(queries.execute.mock.calls[0][0].actor).toEqual(provider);
+    expect(queries.execute.mock.calls[1][0].actor).toEqual(client);
   });
   it('atomically guards lifecycle with ownership, prior state and funded payment', async () => {
     await controller.start(1n, provider);

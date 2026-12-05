@@ -1,3 +1,4 @@
+import { participantWhere } from '../../policies/order-access.policy';
 import { NotFoundException } from '@nestjs/common';
 import { IQueryHandler, QueryHandler } from '@nestjs/cqrs';
 
@@ -10,16 +11,16 @@ export class GetOrderSummaryHandler
 {
   constructor(private readonly prisma: PrismaService) {}
 
-  async execute({ id }: GetOrderSummaryQuery) {
-    const order = await this.prisma.order.findUnique({
-      where: { id },
+  async execute({ id, actor }: GetOrderSummaryQuery) {
+    const order = await this.prisma.order.findFirst({
+      where: participantWhere(id, actor),
       include: {
         client: { select: { id: true, name: true, photoUrl: true } },
         addressSnap: true,
         service: true,
       },
     });
-    if (!order) throw new NotFoundException('Order not found');
+    if (!order) throw new NotFoundException('Pedido não encontrado');
     return {
       id: order.id,
       status: order.status,

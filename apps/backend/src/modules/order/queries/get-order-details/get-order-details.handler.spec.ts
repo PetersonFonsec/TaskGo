@@ -59,7 +59,7 @@ describe('Order details', () => {
       ],
     };
     db = {
-      order: { findUnique: jest.fn(async () => order) },
+      order: { findFirst: jest.fn(async () => order) },
       orderDispute: { findFirst: jest.fn(async () => null) },
       category: {
         findFirst: jest.fn().mockResolvedValue({ platformFeePct: null }),
@@ -75,7 +75,7 @@ describe('Order details', () => {
 
   it('shows the provider the net amount after the platform fee and the distance', async () => {
     const details = await handler.execute(
-      new GetOrderDetailsQuery(1n, 'PRESTADOR'),
+      new GetOrderDetailsQuery(1n, { id: '42', role: 'PRESTADOR' }),
     );
     expect(details.providerEarnings).toEqual({
       grossAmount: 150,
@@ -90,14 +90,16 @@ describe('Order details', () => {
   it('prefers the service fee over the default one', async () => {
     order.service.platformFeePct = 0.1;
     const details = await handler.execute(
-      new GetOrderDetailsQuery(1n, 'PRESTADOR'),
+      new GetOrderDetailsQuery(1n, { id: '42', role: 'PRESTADOR' }),
     );
     expect(details.providerEarnings?.netAmount).toBe(135);
     expect(db.category.findFirst).not.toHaveBeenCalled();
   });
 
   it('hides earnings, distance, coordinates and contact data from clients', async () => {
-    const details = await handler.execute(new GetOrderDetailsQuery(1n));
+    const details = await handler.execute(
+      new GetOrderDetailsQuery(1n, { id: '7', role: 'CLIENTE' }),
+    );
     expect(details.providerEarnings).toBeNull();
     expect(details.distanceKm).toBeNull();
     expect(details.address).not.toHaveProperty('lat');
@@ -117,7 +119,9 @@ describe('Order details', () => {
       paidAt: null,
     };
 
-    const details = await handler.execute(new GetOrderDetailsQuery(1n));
+    const details = await handler.execute(
+      new GetOrderDetailsQuery(1n, { id: '7', role: 'CLIENTE' }),
+    );
 
     expect(details.confirmationEligibility).toEqual({
       hasOpenDispute: false,
@@ -138,7 +142,9 @@ describe('Order details', () => {
     };
     db.orderDispute.findFirst.mockResolvedValue({ id: 9n });
 
-    const details = await handler.execute(new GetOrderDetailsQuery(1n));
+    const details = await handler.execute(
+      new GetOrderDetailsQuery(1n, { id: '7', role: 'CLIENTE' }),
+    );
 
     expect(details.confirmationEligibility).toEqual({
       hasOpenDispute: true,
@@ -150,7 +156,7 @@ describe('Order details', () => {
   it('returns no distance when coordinates are unknown', async () => {
     order.addressSnap.lat = null;
     const details = await handler.execute(
-      new GetOrderDetailsQuery(1n, 'PRESTADOR'),
+      new GetOrderDetailsQuery(1n, { id: '42', role: 'PRESTADOR' }),
     );
     expect(details.distanceKm).toBeNull();
   });
@@ -165,7 +171,9 @@ describe('Order details', () => {
       description: 'Sem horário disponível: Agenda cheia',
       createdAt: canceledAt,
     });
-    const details = await handler.execute(new GetOrderDetailsQuery(1n));
+    const details = await handler.execute(
+      new GetOrderDetailsQuery(1n, { id: '7', role: 'CLIENTE' }),
+    );
     expect(details.cancellation).toEqual({
       reason: 'NO_AVAILABILITY',
       label: 'Sem horário disponível',
