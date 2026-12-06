@@ -1,4 +1,5 @@
-import { orderPaymentSelect } from '../../../payments/mappers/order-payment.select';
+import { toOrderListItem } from '../order-list.mapper';
+import { orderListSelect } from '../order-list.select';
 import { IQueryHandler, QueryHandler } from '@nestjs/cqrs';
 
 import { PrismaService } from '../../../../prisma/prisma.service';
@@ -18,38 +19,19 @@ export class ListClientOrdersHandler
     const orders = await this.prisma.order.findMany({
       where: { clientId },
       orderBy: { requestedAt: 'desc' },
-      include: {
-        service: {
-          include: {
-            provider: {
-              include: {
-                user: { select: { id: true, name: true, photoUrl: true } },
-              },
-            },
-          },
-        },
-        payment: { select: orderPaymentSelect },
-        addressSnap: true,
-        review: true,
-        orderTimeline: {
-          where: { event: { in: ['ACCEPTED', 'CANCELED', 'EXPIRED'] } },
-          select: { event: true, createdAt: true },
-          orderBy: { createdAt: 'desc' },
-          take: 3,
-        },
-      },
+      select: orderListSelect,
     });
-    return orders.map(({ orderTimeline, ...order }) => ({
-      ...order,
+    return orders.map((order) => ({
+      ...toOrderListItem(order),
       canceledAt:
-        orderTimeline.find(
+        order.orderTimeline.find(
           ({ event }) => event === 'CANCELED' || event === 'EXPIRED',
         )?.createdAt ?? null,
       expiresAt: this.expiration.expiresAt({
         ...order,
         acceptedAt:
-          orderTimeline.find(({ event }) => event === 'ACCEPTED')?.createdAt ??
-          null,
+          order.orderTimeline.find(({ event }) => event === 'ACCEPTED')
+            ?.createdAt ?? null,
       }),
     }));
   }
