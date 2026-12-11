@@ -34,7 +34,11 @@ describe('History (Pedidos)', () => {
     updateOrderStatus: jasmine.createSpy('updateOrderStatus'),
   };
 
-  async function setup(orders: Observable<OrdersResponse>, type = 'CLIENTE', url = '/general/user-1/history') {
+  async function setup(
+    orders: Observable<OrdersResponse>,
+    type = 'CLIENTE',
+    url = '/general/user-1/history',
+  ) {
     orderService.getOrderByClient.and.returnValue(orders);
     orderService.getOrderByProvider.and.returnValue(orders);
     session.set({ user: { id: 'user-1', type, name: 'Ana' } });
@@ -58,8 +62,8 @@ describe('History (Pedidos)', () => {
   const tabs = () => Array.from(el.querySelectorAll<HTMLElement>('[role="tab"]'));
   const selectedTab = () => el.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
   const visibleRows = () =>
-    Array.from(el.querySelectorAll<HTMLElement>('tg-tab:not([hidden]) tg-order-row')).map(
-      (row) => row.querySelector('.tg-order-row__link')?.textContent?.trim(),
+    Array.from(el.querySelectorAll<HTMLElement>('tg-tab:not([hidden]) tg-order-row')).map((row) =>
+      row.querySelector('.tg-order-row__link')?.textContent?.trim(),
     );
   const topSearch = () => el.querySelector('.orders__header a[tgButton]');
 
@@ -70,24 +74,51 @@ describe('History (Pedidos)', () => {
     orderService.updateOrderStatus.calls.reset();
   });
 
+  it('loads only the requested page and keeps page navigation bounded', async () => {
+    await setup(of(Array.from({ length: 25 }, (_, i) => order(String(i), 'AGENDADO'))));
+    expect(orderService.getOrderByClient).toHaveBeenCalledTimes(1);
+    orderService.getOrderByClient.and.returnValue(of([order('older', 'CONCLUIDO')]));
+    component.changePage(1);
+    fixture.detectChanges();
+    expect(orderService.getOrderByClient).toHaveBeenCalledWith('user-1', 2);
+    expect(component.page()).toBe(2);
+    expect(component.orders().map((item) => item.id)).toEqual(['older']);
+    component.changePage(1);
+    expect(component.page()).toBe(2);
+    component.changePage(-1);
+    expect(component.page()).toBe(1);
+  });
+
   it('cliente: busca os pedidos do cliente e mostra Ativos, Concluídos e Cancelados', async () => {
     await setup(of([order('1', 'AGENDADO'), order('2', 'CONCLUIDO')]));
     expect(orderService.getOrderByClient).toHaveBeenCalledWith('user-1');
     expect(orderService.getOrderByProvider).not.toHaveBeenCalled();
     expect(el.querySelector('h1')?.textContent).toContain('Pedidos');
-    expect(tabs().map((t) => t.textContent?.replace(/\s+/g, ''))).toEqual(['Ativos1', 'Concluídos', 'Cancelados']);
+    expect(tabs().map((t) => t.textContent?.replace(/\s+/g, ''))).toEqual([
+      'Ativos1',
+      'Concluídos',
+      'Cancelados',
+    ]);
     expect(visibleRows()).toEqual(['Serviço 1']);
   });
 
   it('prestador: busca os pedidos do prestador e mostra Solicitações, Agendados e Histórico', async () => {
     await setup(of([order('1', 'AGUARDANDO_APROVACAO'), order('2', 'AGENDADO')]), 'PRESTADOR');
     expect(orderService.getOrderByProvider).toHaveBeenCalledWith('user-1');
-    expect(tabs().map((t) => t.textContent?.replace(/\s+/g, ''))).toEqual(['Solicitações1', 'Agendados', 'Histórico']);
+    expect(tabs().map((t) => t.textContent?.replace(/\s+/g, ''))).toEqual([
+      'Solicitações1',
+      'Agendados',
+      'Histórico',
+    ]);
     expect(visibleRows()).toEqual(['Serviço 1']);
   });
 
   it('abre na aba da URL e grava a aba escolhida na URL', async () => {
-    await setup(of([order('1', 'AGENDADO'), order('2', 'CONCLUIDO')]), 'CLIENTE', '/general/user-1/history?aba=concluidos');
+    await setup(
+      of([order('1', 'AGENDADO'), order('2', 'CONCLUIDO')]),
+      'CLIENTE',
+      '/general/user-1/history?aba=concluidos',
+    );
     expect(selectedTab()?.textContent).toContain('Concluídos');
     expect(visibleRows()).toEqual(['Serviço 2']);
 
@@ -105,8 +136,12 @@ describe('History (Pedidos)', () => {
 
   it('sem pedidos: estado vazio com a busca, e o "Buscar serviço" do topo some', async () => {
     await setup(of([]));
-    expect(el.querySelector('tg-tab:not([hidden]) tg-empty-state')?.textContent).toContain('Nenhum pedido em andamento');
-    expect(el.querySelector('tg-tab:not([hidden]) tg-empty-state a')?.getAttribute('href')).toBe('/customer/search');
+    expect(el.querySelector('tg-tab:not([hidden]) tg-empty-state')?.textContent).toContain(
+      'Nenhum pedido em andamento',
+    );
+    expect(el.querySelector('tg-tab:not([hidden]) tg-empty-state a')?.getAttribute('href')).toBe(
+      '/customer/search',
+    );
     expect(topSearch()).toBeNull();
   });
 
@@ -290,7 +325,11 @@ describe('History (Pedidos)', () => {
       updates = { A: new Subject<unknown>(), B: new Subject<unknown>() };
       reloads = [];
       orderService.updateOrderStatus.and.callFake((id: string) => updates[id]);
-      await setup(of([order('A', 'AGENDADO'), order('B', 'AGENDADO')]), 'PRESTADOR', '/general/user-1/history?aba=agendados');
+      await setup(
+        of([order('A', 'AGENDADO'), order('B', 'AGENDADO')]),
+        'PRESTADOR',
+        '/general/user-1/history?aba=agendados',
+      );
       orderService.getOrderByProvider.and.callFake(() => {
         const reload = new Subject<OrdersResponse>();
         reloads.push(reload);
@@ -313,7 +352,9 @@ describe('History (Pedidos)', () => {
       ]);
       expect(busy()).toEqual(['A', 'B']);
       fixture.detectChanges();
-      expect(el.querySelectorAll('tg-tab:not([hidden]) tg-order-row [aria-busy="true"]').length).toBe(2);
+      expect(
+        el.querySelectorAll('tg-tab:not([hidden]) tg-order-row [aria-busy="true"]').length,
+      ).toBe(2);
     });
 
     it('A termina antes de B: a lista de A não solta B', async () => {
@@ -328,7 +369,10 @@ describe('History (Pedidos)', () => {
       expect(busy()).toEqual(['B']);
       reloads[1].next([order('A', 'EM_DESLOCAMENTO'), order('B', 'EM_DESLOCAMENTO')]);
       expect(busy()).toEqual([]);
-      expect(component.orders().map((o) => o.status)).toEqual(['EM_DESLOCAMENTO', 'EM_DESLOCAMENTO']);
+      expect(component.orders().map((o) => o.status)).toEqual([
+        'EM_DESLOCAMENTO',
+        'EM_DESLOCAMENTO',
+      ]);
     });
 
     it('B termina antes de A: a lista de B não solta A', async () => {
@@ -353,14 +397,19 @@ describe('History (Pedidos)', () => {
       reloads[1].next([order('A', 'EM_DESLOCAMENTO'), order('B', 'EM_DESLOCAMENTO')]);
       reloads[0].next([order('A', 'AGENDADO'), order('B', 'AGENDADO')]);
       expect(busy()).toEqual([]);
-      expect(component.orders().map((o) => o.status)).toEqual(['EM_DESLOCAMENTO', 'EM_DESLOCAMENTO']);
+      expect(component.orders().map((o) => o.status)).toEqual([
+        'EM_DESLOCAMENTO',
+        'EM_DESLOCAMENTO',
+      ]);
     });
 
     it('falha de A com B em curso: solta só A e mostra o motivo', async () => {
       await provider();
       component.advance('A', 'EM_DESLOCAMENTO');
       component.advance('B', 'EM_DESLOCAMENTO');
-      updates['A'].error(new HttpErrorResponse({ status: 409, error: { message: 'Pedido já mudou de status' } }));
+      updates['A'].error(
+        new HttpErrorResponse({ status: 409, error: { message: 'Pedido já mudou de status' } }),
+      );
       fixture.detectChanges();
       expect(busy()).toEqual(['B']);
       expect(el.querySelector('tg-alert')?.textContent).toContain('Pedido já mudou de status');
@@ -476,9 +525,13 @@ describe('History (Pedidos)', () => {
         expect(reloads.length).toBe(3);
 
         fixture.detectChanges();
-        const alert = Array.from(el.querySelectorAll('tg-alert')).find((a) => a.textContent?.includes('status novo'));
+        const alert = Array.from(el.querySelectorAll('tg-alert')).find((a) =>
+          a.textContent?.includes('status novo'),
+        );
         expect(alert?.textContent).toContain('A lista ainda não mostra o status novo');
-        const reload = Array.from(alert?.querySelectorAll('button') ?? []).find((b) => b.textContent?.includes('Recarregar lista'));
+        const reload = Array.from(alert?.querySelectorAll('button') ?? []).find((b) =>
+          b.textContent?.includes('Recarregar lista'),
+        );
         reload?.click();
         expect(reloads.length).toBe(4);
         expect(component.reconcileFailed()).toBeFalse();

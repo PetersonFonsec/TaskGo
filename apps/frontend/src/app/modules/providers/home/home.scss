@@ -396,3 +396,12 @@
     padding: var(--tg-space-4);
   }
 }
+
+.order-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-block: 1.5rem;
+}

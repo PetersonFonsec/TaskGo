@@ -50,8 +50,22 @@ const home: ProviderHomeData = {
   pendingRequests: [],
   activeOrders: [],
   recentServices: [
-    { id: '90', clientName: 'Carlos Lima', service: 'Conserto de tomada', completedAt: '2026-11-02T15:00:00', amount: 72, rating: 5 },
-    { id: '91', clientName: 'Ana Souza', service: 'Limpeza pós-obra', completedAt: '2026-10-25T15:00:00', amount: 216, rating: null },
+    {
+      id: '90',
+      clientName: 'Carlos Lima',
+      service: 'Conserto de tomada',
+      completedAt: '2026-11-02T15:00:00',
+      amount: 72,
+      rating: 5,
+    },
+    {
+      id: '91',
+      clientName: 'Ana Souza',
+      service: 'Limpeza pós-obra',
+      completedAt: '2026-10-25T15:00:00',
+      amount: 216,
+      rating: null,
+    },
   ],
   insights: {
     mostRequestedService: 'Limpeza residencial',
@@ -120,7 +134,9 @@ describe('ProviderHomePage', () => {
       await setup(
         of([
           order('1', 'AGENDADO', { scheduledFor: TODAY_14H }),
-          order('2', 'EM_ANDAMENTO', { scheduledFor: new Date('2026-11-18T09:00:00').toISOString() }),
+          order('2', 'EM_ANDAMENTO', {
+            scheduledFor: new Date('2026-11-18T09:00:00').toISOString(),
+          }),
           order('3', 'AGENDADO'),
           order('4', 'AGUARDANDO_APROVACAO'),
         ]),
@@ -128,7 +144,7 @@ describe('ProviderHomePage', () => {
       flushHome();
       expect(text(el.querySelector('h1'))).toBe('Olá, Bruno');
       expect(text(el.querySelector('.provider-home__lead'))).toBe(
-        'Hoje você tem 2 atendimentos e 1 solicitação.',
+        'Nesta página: 2 atendimentos hoje e 1 solicitação.',
       );
     });
 
@@ -144,7 +160,10 @@ describe('ProviderHomePage', () => {
     });
 
     it('sem nome, diz só "Olá"; sem agenda carregada, não resume', async () => {
-      await setup(throwError(() => new Error('down')), { user: { id: '17' } });
+      await setup(
+        throwError(() => new Error('down')),
+        { user: { id: '17' } },
+      );
       flushHome();
       expect(text(el.querySelector('h1'))).toBe('Olá');
       expect(el.querySelector('.provider-home__lead')).toBeNull();
@@ -282,7 +301,9 @@ describe('ProviderHomePage', () => {
       await setup(of([order('1', 'AGENDADO')]));
       flushHome();
       orderService.updateOrderStatus.and.returnValue(
-        throwError(() => new HttpErrorResponse({ status: 409, error: { message: 'Pedido já atualizado' } })),
+        throwError(
+          () => new HttpErrorResponse({ status: 409, error: { message: 'Pedido já atualizado' } }),
+        ),
       );
       component.advance('1', 'EM_DESLOCAMENTO');
       fixture.detectChanges();
@@ -296,13 +317,22 @@ describe('ProviderHomePage', () => {
       flushHome();
       orderService.updateOrderStatus.and.returnValue(throwError(() => new Error('rede')));
       component.advance('1', 'EM_DESLOCAMENTO');
-      expect(component.actionError()).toBe('Não foi possível atualizar o atendimento. Tente de novo.');
+      expect(component.actionError()).toBe(
+        'Não foi possível atualizar o atendimento. Tente de novo.',
+      );
     });
 
     it('a linha também troca o status', async () => {
-      await setup(of([order('1', 'EM_ANDAMENTO', { scheduledFor: TODAY_14H }), order('2', 'EM_DESLOCAMENTO')]));
+      await setup(
+        of([
+          order('1', 'EM_ANDAMENTO', { scheduledFor: TODAY_14H }),
+          order('2', 'EM_DESLOCAMENTO'),
+        ]),
+      );
       flushHome();
-      el.querySelector<HTMLButtonElement>('.provider-home__lists button.tg-order-row__action')!.click();
+      el.querySelector<HTMLButtonElement>(
+        '.provider-home__lists button.tg-order-row__action',
+      )!.click();
       expect(orderService.updateOrderStatus).toHaveBeenCalledOnceWith('2', 'EM_ANDAMENTO');
     });
   });
@@ -381,7 +411,9 @@ describe('ProviderHomePage', () => {
     async function start() {
       updates = { A: new Subject<object>(), B: new Subject<object>() };
       reloads = [];
-      await setup(of([order('A', 'AGENDADO', { scheduledFor: TODAY_14H }), order('B', 'EM_DESLOCAMENTO')]));
+      await setup(
+        of([order('A', 'AGENDADO', { scheduledFor: TODAY_14H }), order('B', 'EM_DESLOCAMENTO')]),
+      );
       flushHome();
       orderService.updateOrderStatus.and.callFake((id: string) => updates[id]);
       orderService.getOrderByProvider.and.callFake(() => {
@@ -470,7 +502,9 @@ describe('ProviderHomePage', () => {
       reloads = [];
       await setup(of(initial));
       flushHome();
-      orderService.updateOrderStatus.and.callFake((id: string) => (updates[id] ??= new Subject<object>()));
+      orderService.updateOrderStatus.and.callFake(
+        (id: string) => (updates[id] ??= new Subject<object>()),
+      );
       orderService.getOrderByProvider.and.callFake(() => {
         const next = new Subject<OrdersResponse>();
         reloads.push(next);
@@ -506,24 +540,36 @@ describe('ProviderHomePage', () => {
     });
 
     it('2. A e B confirmados; a lista traz só A atualizado: só A é solto', async () => {
-      await start([order('A', 'AGENDADO', { scheduledFor: TODAY_14H }), order('B', 'EM_DESLOCAMENTO')]);
+      await start([
+        order('A', 'AGENDADO', { scheduledFor: TODAY_14H }),
+        order('B', 'EM_DESLOCAMENTO'),
+      ]);
       component.advance('A', 'EM_DESLOCAMENTO');
       component.advance('B', 'EM_ANDAMENTO');
       succeed('A');
       succeed('B');
-      reloads[1].next([order('A', 'EM_DESLOCAMENTO', { scheduledFor: TODAY_14H }), order('B', 'EM_DESLOCAMENTO')]);
+      reloads[1].next([
+        order('A', 'EM_DESLOCAMENTO', { scheduledFor: TODAY_14H }),
+        order('B', 'EM_DESLOCAMENTO'),
+      ]);
       fixture.detectChanges();
       expect(busy()).toEqual(['B']);
 
       retry();
-      reloads[2].next([order('A', 'EM_DESLOCAMENTO', { scheduledFor: TODAY_14H }), order('B', 'EM_ANDAMENTO')]);
+      reloads[2].next([
+        order('A', 'EM_DESLOCAMENTO', { scheduledFor: TODAY_14H }),
+        order('B', 'EM_ANDAMENTO'),
+      ]);
       fixture.detectChanges();
       expect(busy()).toEqual([]);
       expect(syncAlert()).toBeNull();
     });
 
     it('3. R1 respondendo depois de R2 não sobrescreve os dados', async () => {
-      await start([order('A', 'AGENDADO', { scheduledFor: TODAY_14H }), order('B', 'EM_DESLOCAMENTO')]);
+      await start([
+        order('A', 'AGENDADO', { scheduledFor: TODAY_14H }),
+        order('B', 'EM_DESLOCAMENTO'),
+      ]);
       component.advance('A', 'EM_DESLOCAMENTO');
       succeed('A');
       component.advance('B', 'EM_ANDAMENTO');
@@ -535,7 +581,10 @@ describe('ProviderHomePage', () => {
     });
 
     it('4. a recarga de A não solta B, cuja troca ainda não respondeu', async () => {
-      await start([order('A', 'AGENDADO', { scheduledFor: TODAY_14H }), order('B', 'EM_DESLOCAMENTO')]);
+      await start([
+        order('A', 'AGENDADO', { scheduledFor: TODAY_14H }),
+        order('B', 'EM_DESLOCAMENTO'),
+      ]);
       component.advance('A', 'EM_DESLOCAMENTO');
       component.advance('B', 'EM_ANDAMENTO');
       succeed('A');
@@ -608,7 +657,10 @@ describe('ProviderHomePage', () => {
     });
 
     it('7. destruir a tela com troca e sincronização pendentes encerra tudo', async () => {
-      await start([order('A', 'AGENDADO', { scheduledFor: TODAY_14H }), order('B', 'EM_DESLOCAMENTO')]);
+      await start([
+        order('A', 'AGENDADO', { scheduledFor: TODAY_14H }),
+        order('B', 'EM_DESLOCAMENTO'),
+      ]);
       component.advance('A', 'EM_DESLOCAMENTO');
       component.advance('B', 'EM_ANDAMENTO');
       succeed('A');
@@ -665,7 +717,10 @@ describe('ProviderHomePage', () => {
     });
 
     it('11. confirmação parcial: A atualizado, B ausente; A solto, B bloqueado com aviso até voltar', async () => {
-      await start([order('A', 'AGENDADO', { scheduledFor: TODAY_14H }), order('B', 'EM_DESLOCAMENTO')]);
+      await start([
+        order('A', 'AGENDADO', { scheduledFor: TODAY_14H }),
+        order('B', 'EM_DESLOCAMENTO'),
+      ]);
       component.advance('A', 'EM_DESLOCAMENTO');
       component.advance('B', 'EM_ANDAMENTO');
       succeed('A');
@@ -676,7 +731,10 @@ describe('ProviderHomePage', () => {
       expect(syncAlert()).not.toBeNull();
 
       retry();
-      reloads[2].next([order('A', 'EM_DESLOCAMENTO', { scheduledFor: TODAY_14H }), order('B', 'EM_ANDAMENTO')]);
+      reloads[2].next([
+        order('A', 'EM_DESLOCAMENTO', { scheduledFor: TODAY_14H }),
+        order('B', 'EM_ANDAMENTO'),
+      ]);
       fixture.detectChanges();
       expect(busy()).toEqual([]);
       expect(component.syncStale()).toBeFalse();
@@ -684,7 +742,10 @@ describe('ProviderHomePage', () => {
     });
 
     it('12. consulta pedida antes da confirmação de B não confirma B nem acende o aviso por ele', async () => {
-      await start([order('A', 'AGENDADO', { scheduledFor: TODAY_14H }), order('B', 'EM_DESLOCAMENTO')]);
+      await start([
+        order('A', 'AGENDADO', { scheduledFor: TODAY_14H }),
+        order('B', 'EM_DESLOCAMENTO'),
+      ]);
       component.advance('A', 'EM_DESLOCAMENTO');
       component.advance('B', 'EM_ANDAMENTO');
       succeed('A');
@@ -696,7 +757,10 @@ describe('ProviderHomePage', () => {
       expect(syncAlert()).toBeNull();
 
       succeed('B');
-      reloads[1].next([order('A', 'EM_DESLOCAMENTO', { scheduledFor: TODAY_14H }), order('B', 'EM_ANDAMENTO')]);
+      reloads[1].next([
+        order('A', 'EM_DESLOCAMENTO', { scheduledFor: TODAY_14H }),
+        order('B', 'EM_ANDAMENTO'),
+      ]);
       fixture.detectChanges();
       expect(busy()).toEqual([]);
       expect(syncAlert()).toBeNull();
@@ -730,7 +794,9 @@ describe('ProviderHomePage', () => {
     it('mais de 10: mostra 10, conta todas e abre o resto sob demanda', async () => {
       await setup(of(requests(12)));
       flushHome();
-      expect(text(el.querySelector('.provider-home__requests h3'))).toBe('Solicitações aguardando você (12)');
+      expect(text(el.querySelector('.provider-home__requests h3'))).toBe(
+        'Solicitações aguardando você (12)',
+      );
       expect(rows().length).toBe(10);
       const button = toggle()!;
       expect(button.type).toBe('button');
@@ -751,7 +817,9 @@ describe('ProviderHomePage', () => {
       expect(text(button)).toBe('Mostrar menos');
       // O foco vai para a primeira solicitação que apareceu.
       expect(document.activeElement).toBe(rows()[10].querySelector('a.tg-order-row__link'));
-      expect(rows()[11].querySelector('a.tg-order-row__action')!.getAttribute('href')).toBe('/provider/r12/aprovacao');
+      expect(rows()[11].querySelector('a.tg-order-row__action')!.getAttribute('href')).toBe(
+        '/provider/r12/aprovacao',
+      );
 
       button.click();
       fixture.detectChanges();
@@ -763,7 +831,9 @@ describe('ProviderHomePage', () => {
   describe('mais de 10 atendimentos em "Também na agenda"', () => {
     it('mostra 10 e abre o resto sob demanda', async () => {
       const many = Array.from({ length: 13 }, (_, i) =>
-        order(`p${i + 1}`, 'AGUARDANDO_PAGAMENTO', { scheduledFor: new Date(2026, 10, 20, 7 + i).toISOString() }),
+        order(`p${i + 1}`, 'AGUARDANDO_PAGAMENTO', {
+          scheduledFor: new Date(2026, 10, 20, 7 + i).toISOString(),
+        }),
       );
       await setup(of(many));
       flushHome();
@@ -830,11 +900,21 @@ describe('ProviderHomePage', () => {
       await setup();
       flushHome({
         ...home,
-        earnings: { today: 0, month: 0, previousMonth: 0, lastSixMonths: home.earnings.lastSixMonths.map((m) => ({ ...m, revenue: 0 })) },
+        earnings: {
+          today: 0,
+          month: 0,
+          previousMonth: 0,
+          lastSixMonths: home.earnings.lastSixMonths.map((m) => ({ ...m, revenue: 0 })),
+        },
         services: { completedTotal: 0, completedThisWeek: 0 },
         rating: { average: 0, count: 0 },
         recentServices: [],
-        insights: { mostRequestedService: null, averageTicket: 0, mostServedNeighborhood: null, monthlyGrowth: null },
+        insights: {
+          mostRequestedService: null,
+          averageTicket: 0,
+          mostServedNeighborhood: null,
+          monthlyGrowth: null,
+        },
       });
       const section = el.querySelector('section[aria-labelledby="earnings-title"]')!;
       const empty = section.querySelector('tg-empty-state')!;

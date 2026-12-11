@@ -13,7 +13,7 @@ import { AuthController } from './auth.controller';
 import { UserModule } from '../user/user.module';
 import { AuthCommands } from './commands';
 import { AuthQueries } from './queries';
-import { ProviderHomeService } from './provider-home.service';
+import { ProviderDashboardModule } from '../provider/dashboard/provider-dashboard.module';
 import { RefreshTokenService } from './refresh-token.service';
 import { ConfigModule } from '../../config/config.module';
 
@@ -24,12 +24,12 @@ import { EmailModule } from '../notification/email.module';
     AccountRecoveryService,
     RecoveryRateLimitGuard,
     AuthTokenService,
-    ProviderHomeService,
     RefreshTokenService,
     ...AuthCommands,
     ...AuthQueries,
   ],
   imports: [
+    ProviderDashboardModule,
     ConfigModule,
     EmailModule,
     forwardRef(() => UserModule),

@@ -33,7 +33,7 @@ type ServiceWithAvailability = {
 
 @Injectable()
 export class ProviderService {
-  constructor(public readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   async getAvailability(
     providerId: string,

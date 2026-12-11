@@ -150,6 +150,23 @@ export class PaymentService {
       throw new BadRequestException('Cobrança divergente do pedido');
   }
 
+  /** The caller holds the payment lock and commits order completion in this transaction. */
+  async confirmCompletion(tx: Prisma.TransactionClient, payment: Payment) {
+    if (payment.method !== 'PIX')
+      throw new BadRequestException(
+        'Conclusão disponível apenas para PIX neste MVP',
+      );
+    if (!paidStatuses.includes(payment.status))
+      throw new BadRequestException('Pagamento não permite conclusão');
+    await this.enqueueSettlement(tx, payment);
+    const capturedAt = payment.capturedAt ?? payment.paidAt ?? new Date();
+    return tx.payment.update({
+      where: { id: payment.id },
+      data: { status: PaymentStatus.PAGO, capturedAt, paidAt: capturedAt },
+      select: { status: true, paidAt: true },
+    });
+  }
+
   /** Called inside the same transaction as client confirmation (transactional outbox). */
   async enqueueSettlement(tx: Prisma.TransactionClient, payment: Payment) {
     this.assertProvider(payment);

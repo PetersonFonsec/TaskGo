@@ -1,3 +1,7 @@
+import {
+  ProviderOnTheWayHandler,
+  StartOrderHandler,
+} from './transition-order/transition-order.handler';
 import { CancelOrderByProviderHandler } from './cancel-order-by-provider/cancel-order-by-provider.handler';
 import { FinishOrderHandler } from './finish-order/finish-order.handler';
 import { ConfirmOrderCompletionHandler } from './confirm-order-completion/confirm-order-completion.handler';
@@ -9,6 +13,8 @@ import { ScheduleOrderHandler } from './schedule-order/schedule-order.handler';
 import { UpdateOrderHandler } from './update-order/update-order.handler';
 
 export const OrderCommandHandlers = [
+  ProviderOnTheWayHandler,
+  StartOrderHandler,
   CreateOrderHandler,
   UpdateOrderHandler,
   ScheduleOrderHandler,

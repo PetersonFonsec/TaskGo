@@ -5,12 +5,13 @@ import {
 } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
+import { AdminCategoryServicesController } from './admin-category-services.controller';
+import { CategoryServicesService } from './category-services.service';
+import { PrismaService } from '../../prisma/prisma.service';
 import {
-  AdminCategoryServicesController,
   AdminCreateCategoryServiceDto,
   AdminUpdateCategoryServiceDto,
-} from './admin-category-services.controller';
-import { CategoriesService } from './categories.service';
+} from './dto/admin-category-service.dto';
 
 describe('AdminCategoryServicesController', () => {
   const category = { findUnique: jest.fn() };
@@ -21,15 +22,20 @@ describe('AdminCategoryServicesController', () => {
     update: jest.fn(),
     delete: jest.fn(),
   };
-  const controller = new AdminCategoryServicesController({
-    prismaService: { category, subcategory },
-  } as unknown as CategoriesService);
+  const controller = new AdminCategoryServicesController(
+    new CategoryServicesService({
+      category,
+      subcategory,
+    } as unknown as PrismaService),
+  );
   const limpeza = { id: 12n, name: 'Limpeza', isActive: true };
 
   beforeEach(() => {
     jest.resetAllMocks();
     category.findUnique.mockResolvedValue(limpeza);
     subcategory.findFirst.mockResolvedValue(null);
+    subcategory.create.mockResolvedValue({ id: 1n });
+    subcategory.update.mockResolvedValue({ id: 5n });
   });
 
   it('lists every service of the category, inactive included, in display order', async () => {
@@ -73,20 +79,27 @@ describe('AdminCategoryServicesController', () => {
     );
   });
 
-  it('rejects a duplicated name in the same category', async () => {
-    subcategory.findFirst.mockResolvedValue({ id: 3n });
+  it('maps a database uniqueness conflict on create to HTTP 409', async () => {
+    subcategory.create.mockRejectedValue({ code: 'P2002' });
     await expect(
       controller.create('12', { name: 'faxina' }),
     ).rejects.toBeInstanceOf(ConflictException);
-    expect(subcategory.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: {
-          categoryId: 12n,
-          name: { equals: 'faxina', mode: 'insensitive' },
-        },
-      }),
+  });
+
+  it('maps a concurrent rename conflict to HTTP 409', async () => {
+    subcategory.findFirst.mockResolvedValue({ id: 5n, categoryId: 12n });
+    subcategory.update.mockRejectedValue({ code: 'P2002' });
+    await expect(
+      controller.update('12', '5', { name: 'FAXINA' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('preserves unexpected persistence errors', async () => {
+    const error = new Error('database unavailable');
+    subcategory.create.mockRejectedValue(error);
+    await expect(controller.create('12', { name: 'Faxina' })).rejects.toBe(
+      error,
     );
-    expect(subcategory.create).not.toHaveBeenCalled();
   });
 
   it('updates only the sent fields of a service of that category', async () => {
@@ -98,12 +111,6 @@ describe('AdminCategoryServicesController', () => {
       description: '',
       isActive: false,
     });
-    expect(subcategory.findFirst).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({
-        where: expect.objectContaining({ id: { not: 5n } }),
-      }),
-    );
     expect(subcategory.update).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: 5n },

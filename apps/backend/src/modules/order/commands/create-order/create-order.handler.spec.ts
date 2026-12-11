@@ -1,3 +1,4 @@
+import { BookingAvailabilityPolicy } from '../../policies/booking-availability.policy';
 import { BadRequestException } from '@nestjs/common';
 import { OrderStatus, PaymentStatus, Prisma } from '@prisma/client';
 
@@ -21,7 +22,7 @@ describe('CreateOrderHandler', () => {
   };
   let prisma: any;
   let providerService: { getAvailability: jest.Mock };
-  let notifications: { notifyProviderNewOrder: jest.Mock };
+  let notifications: { enqueueOrder: jest.Mock };
   let handler: CreateOrderHandler;
 
   afterEach(() => jest.restoreAllMocks());
@@ -64,10 +65,10 @@ describe('CreateOrderHandler', () => {
         ],
       }),
     };
-    notifications = { notifyProviderNewOrder: jest.fn() };
+    notifications = { enqueueOrder: jest.fn() };
     handler = new CreateOrderHandler(
       prisma,
-      providerService as any,
+      new BookingAvailabilityPolicy(providerService as any),
       notifications as any,
     );
   });
@@ -113,7 +114,7 @@ describe('CreateOrderHandler', () => {
     );
   });
 
-  it('notifies the provider about the new request after the commit', async () => {
+  it('queues the provider notification within the creation transaction', async () => {
     await handler.execute(
       new CreateOrderCommand({
         addressId: '1',
@@ -123,16 +124,13 @@ describe('CreateOrderHandler', () => {
       }),
     );
 
-    expect(notifications.notifyProviderNewOrder).toHaveBeenCalledWith(
-      { email: 'prestador@proxi.test', name: 'Prestador' },
-      {
-        id: 1n,
-        serviceTitle: 'Instalação elétrica',
-        scheduledFor: new Date('2026-06-22T12:00:00.000Z'),
-      },
+    expect(notifications.enqueueOrder).toHaveBeenCalledWith(
+      prisma,
+      'requested',
+      1n,
     );
     expect(
-      notifications.notifyProviderNewOrder.mock.invocationCallOrder[0],
+      notifications.enqueueOrder.mock.invocationCallOrder[0],
     ).toBeGreaterThan(prisma.order.create.mock.invocationCallOrder[0]);
   });
 
@@ -165,7 +163,7 @@ describe('CreateOrderHandler', () => {
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(prisma.order.create).not.toHaveBeenCalled();
-    expect(notifications.notifyProviderNewOrder).not.toHaveBeenCalled();
+    expect(notifications.enqueueOrder).not.toHaveBeenCalled();
   });
 
   describe('Idempotency-Key', () => {
@@ -189,7 +187,7 @@ describe('CreateOrderHandler', () => {
       const { data } = prisma.order.create.mock.calls.at(-1)[0];
       prisma.order.create.mockClear();
       prisma.$transaction.mockClear();
-      notifications.notifyProviderNewOrder.mockClear();
+      notifications.enqueueOrder.mockClear();
       return {
         id: 1n,
         serviceId: 101n,
@@ -223,7 +221,7 @@ describe('CreateOrderHandler', () => {
       await expect(handler.execute(command())).resolves.toBe(existing);
       expect(prisma.$transaction).not.toHaveBeenCalled();
       expect(prisma.order.create).not.toHaveBeenCalled();
-      expect(notifications.notifyProviderNewOrder).not.toHaveBeenCalled();
+      expect(notifications.enqueueOrder).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -284,7 +282,7 @@ describe('CreateOrderHandler', () => {
       await expect(handler.execute(command())).resolves.toBe(existing);
       expect(prisma.$queryRaw).toHaveBeenCalled();
       expect(prisma.order.create).not.toHaveBeenCalled();
-      expect(notifications.notifyProviderNewOrder).not.toHaveBeenCalled();
+      expect(notifications.enqueueOrder).not.toHaveBeenCalled();
     });
 
     it('G: a concurrent request with the same key and another address, seen under the lock, is a 409', async () => {
@@ -314,7 +312,7 @@ describe('CreateOrderHandler', () => {
       await expect(
         handler.execute(command(KEY, { addressId: '2' })),
       ).rejects.toEqual(mismatch);
-      expect(notifications.notifyProviderNewOrder).not.toHaveBeenCalled();
+      expect(notifications.enqueueOrder).not.toHaveBeenCalled();
       // Sem chave, a violação não é tratada como repetição.
       await expect(handler.execute(command(null))).rejects.toBe(unique);
     });

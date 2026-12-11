@@ -1,3 +1,5 @@
+import { NotificationService } from '../notification/notification.service';
+import { resolveNotificationFrontendUrl } from '../notification/notification-url';
 import { Logger } from '@nestjs/common';
 import { NotificationEmailService } from './notification-email.service';
 import { WelcomeEmailHandler } from './notifications.module';
@@ -31,8 +33,9 @@ describe('Transactional notification emails', () => {
     };
     service = new NotificationEmailService(
       prisma,
-      { get: (key: string) => config[key] } as any,
-      mail,
+      new NotificationService(mail, {
+        get: (key: string) => config[key],
+      } as any),
     );
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
   });
@@ -55,8 +58,8 @@ describe('Transactional notification emails', () => {
   });
 
   it.each([
-    ['requested', 'joao@example.com', '/orders/42'],
-    ['accepted', 'ana@example.com', '/orders/42'],
+    ['requested', 'joao@example.com', '/provider/42/aprovacao'],
+    ['accepted', 'ana@example.com', '/orders/42/payment'],
     ['finished', 'ana@example.com', '/orders/42/confirm'],
     ['review', 'ana@example.com', '/orders/42/review'],
   ] as const)(
@@ -67,8 +70,12 @@ describe('Transactional notification emails', () => {
       expect(mail.send).toHaveBeenCalledWith(
         expect.objectContaining({
           to,
-          category: kind,
-          idempotencyKey: `order-${kind}/42`,
+          category: {
+            requested: 'order-requested',
+            accepted: 'order-accepted',
+            finished: 'service-finished',
+            review: 'review',
+          }[kind],
           text: expect.stringContaining(`https://app.example.com${path}`),
         }),
       );
@@ -83,7 +90,7 @@ describe('Transactional notification emails', () => {
     mail.send.mockRejectedValue(new Error('secret provider credential'));
     await expect(service.order('accepted', 42n)).resolves.toBeUndefined();
     expect(Logger.prototype.error).toHaveBeenCalledWith(
-      'Notification email delivery failed (accepted)',
+      'Falha ao enviar notificação por e-mail',
     );
   });
 
@@ -96,7 +103,11 @@ describe('Transactional notification emails', () => {
       }
       if (scenario === 'invalid')
         config.NOTIFICATION_FRONTEND_URL = 'javascript:alert(1)';
-      await expect(service.welcome('7')).resolves.toBeUndefined();
+      expect(() =>
+        resolveNotificationFrontendUrl({
+          get: (key: string) => config[key],
+        } as any),
+      ).toThrow('Invalid notification frontend URL');
       expect(mail.send).not.toHaveBeenCalled();
     },
   );

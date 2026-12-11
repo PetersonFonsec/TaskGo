@@ -70,6 +70,7 @@ export class FcmPushTransport extends PushTransport {
     message: PushMessage,
   ): Promise<PushDeliveryResult> {
     const invalidTokens: string[] = [];
+    const failedTokens: string[] = [];
     if (tokens.length === 0) return { invalidTokens };
     const accessToken = await this.getAccessToken();
     const url = `https://fcm.googleapis.com/v1/projects/${this.account.project_id}/messages:send`;
@@ -98,6 +99,7 @@ export class FcmPushTransport extends PushTransport {
           invalidTokens.push(token);
           return;
         }
+        failedTokens.push(token);
         this.logger.warn(
           `FCM recusou o envio para ${this.mask(token)} (HTTP ${response.status}, ${this.describe(error)})`,
         );
@@ -105,12 +107,15 @@ export class FcmPushTransport extends PushTransport {
     );
     results.forEach((result, index) => {
       if (result.status === 'rejected') {
+        failedTokens.push(tokens[index]);
         this.logger.warn(
           `Falha ao enviar push para ${this.mask(tokens.at(index) ?? '')}: ${(result.reason as Error)?.name ?? 'erro'}`,
         );
       }
     });
-    return { invalidTokens };
+    return failedTokens.length
+      ? { invalidTokens, failedTokens }
+      : { invalidTokens };
   }
 
   /**

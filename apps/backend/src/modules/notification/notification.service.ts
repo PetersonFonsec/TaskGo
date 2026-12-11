@@ -21,7 +21,7 @@ export interface OrderNotification {
   scheduledFor?: Date | null;
 }
 
-const DEFAULT_FRONTEND_URL = 'http://localhost:4200';
+import { resolveNotificationFrontendUrl } from './notification-url';
 
 @Injectable()
 export class NotificationService {
@@ -34,7 +34,7 @@ export class NotificationService {
     @Optional() private readonly push?: PushService,
     @Optional() private readonly inApp?: InAppNotificationService,
   ) {
-    this.frontendUrl = this.resolveFrontendUrl(config);
+    this.frontendUrl = resolveNotificationFrontendUrl(config);
   }
 
   /** Falhas propagam: use quando o chamador precisa saber se a entrega ocorreu. */
@@ -149,38 +149,10 @@ export class NotificationService {
     provider: Recipient,
     order: OrderNotification,
   ): Promise<void> {
-    await this.sendSafely(() =>
-      this.compose(
-        provider.email,
-        'order-requested',
-        {
-          subject: 'Nova solicitação de serviço',
-          preheader: `"${order.serviceTitle}"${this.describeSchedule(order)}. Aceite ou recuse.`,
-          greeting: `Olá, ${provider.name}.`,
-          paragraphs: [
-            `Você recebeu a solicitação #${order.id.toString()} para "${order.serviceTitle}"` +
-              `${this.describeSchedule(order)}.`,
-            'Responda o quanto antes: sem resposta, a solicitação expira e o horário volta para a sua agenda.',
-          ],
-          cta: {
-            label: 'Aceitar ou recusar',
-            url: this.link(`/provider/${order.id.toString()}/aprovacao`),
-          },
-        },
-        `order-requested/${order.id.toString()}`,
-      ),
-    );
-    await this.pushTo(provider, () => ({
-      title: 'Nova solicitação',
-      body: `"${order.serviceTitle}"${this.describeSchedule(order)}. Aceite ou recuse.`,
-      data: this.orderData('ORDER_REQUESTED', order.id),
-    }));
-    await this.notifyInApp(
+    await this.deliverBundle(
       provider,
-      'Nova solicitação',
-      `Você recebeu uma solicitação para "${order.serviceTitle}"${this.describeSchedule(order)}.`,
-      'ORDER_REQUESTED',
-      order.id,
+      order,
+      this.buildOrderNotification('requested', provider, order),
     );
   }
 
@@ -427,35 +399,10 @@ export class NotificationService {
     client: Recipient,
     order: OrderNotification,
   ): Promise<void> {
-    await this.sendSafely(() =>
-      this.compose(
-        client.email,
-        'provider-on-the-way',
-        {
-          subject: 'O prestador está a caminho',
-          greeting: `Olá, ${client.name}.`,
-          paragraphs: [
-            `O prestador do pedido #${order.id.toString()} ("${order.serviceTitle}") está a caminho.`,
-          ],
-          cta: {
-            label: 'Acompanhar pedido',
-            url: this.link(`/orders/${order.id.toString()}`),
-          },
-        },
-        `provider-on-the-way/${order.id.toString()}`,
-      ),
-    );
-    await this.pushTo(client, () => ({
-      title: 'Prestador a caminho',
-      body: `O prestador de "${order.serviceTitle}" está indo até você.`,
-      data: this.orderData('PROVIDER_ON_THE_WAY', order.id),
-    }));
-    await this.notifyInApp(
+    await this.deliverBundle(
       client,
-      'Prestador a caminho',
-      `O prestador de "${order.serviceTitle}" está indo até você.`,
-      'PROVIDER_ON_THE_WAY',
-      order.id,
+      order,
+      this.buildOrderNotification('on-the-way', client, order),
     );
   }
 
@@ -493,6 +440,124 @@ export class NotificationService {
       `Confirme a conclusão de "${order.serviceTitle}" ou reporte um problema.`,
       'SERVICE_FINISHED',
       order.id,
+    );
+  }
+
+  /** A pure snapshot used by both direct delivery and the durable outbox. */
+  buildOrderNotification(
+    kind: 'requested' | 'on-the-way',
+    recipient: Recipient,
+    order: OrderNotification,
+  ) {
+    if (kind === 'requested')
+      return {
+        email: this.compose(
+          recipient.email,
+          'order-requested',
+          {
+            subject: 'Nova solicitação de serviço',
+            preheader: `"${order.serviceTitle}"${this.describeSchedule(order)}. Aceite ou recuse.`,
+            greeting: `Olá, ${recipient.name}.`,
+            paragraphs: [
+              `Você recebeu a solicitação #${order.id.toString()} para "${order.serviceTitle}"` +
+                `${this.describeSchedule(order)}.`,
+              'Responda o quanto antes: sem resposta, a solicitação expira e o horário volta para a sua agenda.',
+            ],
+            cta: {
+              label: 'Aceitar ou recusar',
+              url: this.link(`/provider/${order.id.toString()}/aprovacao`),
+            },
+          },
+          `order-requested/${order.id.toString()}`,
+        ),
+        push: {
+          title: 'Nova solicitação',
+          body: `"${order.serviceTitle}"${this.describeSchedule(order)}. Aceite ou recuse.`,
+          data: this.orderData('ORDER_REQUESTED', order.id),
+        },
+      };
+    if (kind === 'on-the-way')
+      return {
+        email: this.compose(
+          recipient.email,
+          'provider-on-the-way',
+          {
+            subject: 'O prestador está a caminho',
+            greeting: `Olá, ${recipient.name}.`,
+            paragraphs: [
+              `O prestador do pedido #${order.id.toString()} ("${order.serviceTitle}") está a caminho.`,
+            ],
+            cta: {
+              label: 'Acompanhar pedido',
+              url: this.link(`/orders/${order.id.toString()}`),
+            },
+          },
+          `provider-on-the-way/${order.id.toString()}`,
+        ),
+        push: {
+          title: 'Prestador a caminho',
+          body: `O prestador de "${order.serviceTitle}" está indo até você.`,
+          data: this.orderData('PROVIDER_ON_THE_WAY', order.id),
+        },
+      };
+    throw new Error('Unsupported order notification');
+  }
+
+  private async deliverBundle(
+    recipient: Recipient,
+    order: OrderNotification,
+    bundle: ReturnType<NotificationService['buildOrderNotification']>,
+  ) {
+    await this.sendSafely(() => bundle.email);
+    await this.pushTo(recipient, () => bundle.push);
+    await this.notifyInApp(
+      recipient,
+      bundle.push.title,
+      bundle.push.body,
+      bundle.push.data.type,
+      order.id,
+    );
+  }
+
+  async notifyWelcome(recipient: Recipient, userId: string) {
+    await this.sendSafely(() =>
+      this.compose(
+        recipient.email,
+        'welcome',
+        {
+          subject: 'Boas-vindas à Proxi!',
+          greeting: `Olá, ${recipient.name}!`,
+          paragraphs: [
+            'Seu cadastro na Proxi foi realizado com sucesso. Estamos felizes em ter você por aqui!',
+          ],
+          cta: { label: 'Acessar minha conta', url: this.link('/') },
+        },
+        `welcome/${userId}`,
+      ),
+    );
+  }
+
+  async notifyClientReviewRequested(
+    client: Recipient,
+    order: OrderNotification,
+  ) {
+    await this.sendSafely(() =>
+      this.compose(
+        client.email,
+        'review',
+        {
+          subject: 'Como foi seu atendimento? Avalie na Proxi',
+          greeting: `Olá, ${client.name}!`,
+          paragraphs: [
+            `A conclusão de ${order.serviceTitle} foi confirmada. Sua opinião ajuda outros clientes!`,
+          ],
+          cta: {
+            label: 'Avaliar o serviço e o prestador',
+            url: this.link(`/orders/${order.id}/review`),
+          },
+        },
+        `order-review/${order.id}`,
+      ),
     );
   }
 
@@ -572,19 +637,6 @@ export class NotificationService {
 
   private link(path: string): string {
     return `${this.frontendUrl}${path}`;
-  }
-
-  /** FRONTEND_URL; sem ela, a primeira origem pública configurada para CORS. */
-  private resolveFrontendUrl(config?: ConfigService): string {
-    const configured =
-      config?.get<string>('FRONTEND_URL')?.trim() ||
-      config
-        ?.get<string>('PUBLIC_FRONTEND_ORIGINS')
-        ?.split(',')
-        .map((origin) => origin.trim())
-        .find(Boolean) ||
-      DEFAULT_FRONTEND_URL;
-    return configured.replace(/\/+$/, '');
   }
 
   private formatDate(date: Date): string {

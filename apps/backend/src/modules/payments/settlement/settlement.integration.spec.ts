@@ -231,7 +231,12 @@ describeDatabase('AbacatePay concurrency with PostgreSQL', () => {
       handler.execute({ orderId, clientId, payload: { method: 'PIX' } as any }),
       handler.execute({ orderId, clientId, payload: { method: 'PIX' } as any }),
     ]);
-    expect(results.some((result) => result.status === 'fulfilled')).toBe(true);
+    if (results.every((result) => result.status === 'rejected')) {
+      throw new AggregateError(
+        results.map((result) => result.reason),
+        `Both checkout requests failed: ${results.map((result) => String(result.reason)).join('; ')}`,
+      );
+    }
     expect(gateway.createPixPayment).toHaveBeenCalledTimes(1);
     expect(
       (await db.payment.findUniqueOrThrow({ where: { id: paymentId } })).status,

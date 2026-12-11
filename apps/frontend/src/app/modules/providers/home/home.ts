@@ -106,6 +106,21 @@ export class ProviderHomePage implements OnInit {
   });
 
   readonly orders = signal<OrdersResponse>([]);
+  readonly page = signal(1);
+  readonly hasNextPage = computed(() => this.orders().length === 25);
+
+  changePage(delta: number): void {
+    if (
+      this.ordersLoading() ||
+      this.page() + delta < 1 ||
+      (delta > 0 && !this.hasNextPage()) ||
+      this.updating().size > 0
+    )
+      return;
+    this.page.update((page) => page + delta);
+    this.loadOrders();
+  }
+
   readonly ordersLoading = signal(true);
   readonly ordersError = signal(false);
   readonly agenda = computed(() => providerHomeAgenda(this.orders(), this.#clock.now()));
@@ -119,10 +134,14 @@ export class ProviderHomePage implements OnInit {
   readonly requestsExpanded = signal(false);
   readonly upcomingExpanded = signal(false);
   readonly visibleRequests = computed(() =>
-    this.requestsExpanded() ? this.agenda().requests : this.agenda().requests.slice(0, this.listLimit),
+    this.requestsExpanded()
+      ? this.agenda().requests
+      : this.agenda().requests.slice(0, this.listLimit),
   );
   readonly visibleUpcoming = computed(() =>
-    this.upcomingExpanded() ? this.agenda().upcoming : this.agenda().upcoming.slice(0, this.listLimit),
+    this.upcomingExpanded()
+      ? this.agenda().upcoming
+      : this.agenda().upcoming.slice(0, this.listLimit),
   );
 
   /**
@@ -158,7 +177,7 @@ export class ProviderHomePage implements OnInit {
     const { todayCount, requestCount } = this.agenda();
     const visits = `${todayCount} ${todayCount === 1 ? 'atendimento' : 'atendimentos'}`;
     const requests = `${requestCount} ${requestCount === 1 ? 'solicitação' : 'solicitações'}`;
-    return `Hoje você tem ${visits} e ${requests}.`;
+    return `Nesta página: ${visits} hoje e ${requests}.`;
   });
 
   /**
@@ -192,7 +211,11 @@ export class ProviderHomePage implements OnInit {
             this.ordersLoading.set(true);
             this.ordersError.set(false);
           }
-          return this.#order.getOrderByProvider(userId).pipe(
+          return (
+            this.page() === 1
+              ? this.#order.getOrderByProvider(userId)
+              : this.#order.getOrderByProvider(userId, this.page())
+          ).pipe(
             map((orders): Result<OrdersResponse> => ({ ok: true, value: orders })),
             catchError(() => of<Result<OrdersResponse>>({ ok: false })),
             map((result) => ({ silent, seq, result })),
@@ -287,7 +310,9 @@ export class ProviderHomePage implements OnInit {
         },
         error: (error: unknown) => {
           this.#release([orderId]);
-          this.actionError.set(apiMessage(error) ?? 'Não foi possível atualizar o atendimento. Tente de novo.');
+          this.actionError.set(
+            apiMessage(error) ?? 'Não foi possível atualizar o atendimento. Tente de novo.',
+          );
         },
       });
   }

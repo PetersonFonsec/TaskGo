@@ -1,3 +1,4 @@
+import { OrderTransitionsService } from './order-transitions.service';
 import { OrderController } from './order.controller';
 import {
   ConflictException,
@@ -10,7 +11,7 @@ describe('Order authorization', () => {
   let commands: any;
   let queries: any;
   let db: any;
-  let notifications: { notifyClientProviderOnTheWay: jest.Mock };
+  let notifications: { enqueueOrder: jest.Mock };
   const client = { id: '7', role: 'CLIENTE' } as const;
   const provider = { id: '42', role: 'PRESTADOR' } as const;
   beforeEach(() => {
@@ -28,13 +29,27 @@ describe('Order authorization', () => {
       orderTimeline: { create: jest.fn() },
     };
     db.$transaction = jest.fn((fn) => fn(db));
-    notifications = { notifyClientProviderOnTheWay: jest.fn() };
-    controller = new OrderController(
-      queries,
-      commands,
-      db,
-      notifications as any,
-    );
+    notifications = { enqueueOrder: jest.fn() };
+    const transitions = new OrderTransitionsService(db, notifications as any);
+    commands.execute.mockImplementation((command: any) => {
+      if (command.constructor.name === 'StartOrderCommand')
+        return transitions.transition(
+          command.id,
+          command.actor,
+          'EM_DESLOCAMENTO',
+          'EM_ANDAMENTO',
+          'SERVICE_STARTED',
+        );
+      if (command.constructor.name === 'ProviderOnTheWayCommand')
+        return transitions.transition(
+          command.id,
+          command.actor,
+          'AGENDADO',
+          'EM_DESLOCAMENTO',
+          'PROVIDER_ON_THE_WAY',
+        );
+    });
+    controller = new OrderController(queries, commands);
   });
   it('rejects anonymous and cross-account list requests', () => {
     expect(() => controller.findByClient(7n, null as any)).toThrow(
@@ -48,14 +63,11 @@ describe('Order authorization', () => {
     );
     expect(queries.execute).not.toHaveBeenCalled();
   });
-  it('denies nonparticipant detail and summary access', async () => {
-    await expect(controller.findOne(10n, client)).rejects.toThrow(
-      ForbiddenException,
-    );
-    await expect(controller.getSummary(10n, provider)).rejects.toThrow(
-      ForbiddenException,
-    );
-    expect(queries.execute).not.toHaveBeenCalled();
+  it('passes authenticated identity to the read use cases', async () => {
+    await controller.findOne(10n, client);
+    await controller.getSummary(10n, provider);
+    expect(queries.execute.mock.calls[0][0].actor).toEqual(client);
+    expect(queries.execute.mock.calls[1][0].actor).toEqual(provider);
   });
   it('replaces forged client identity on create', () => {
     controller.create(
@@ -94,8 +106,8 @@ describe('Order authorization', () => {
     db.order.findFirst.mockResolvedValue({ id: 1n });
     await controller.findOne(1n, provider);
     await controller.findOne(1n, client);
-    expect(queries.execute.mock.calls[0][0].viewer).toBe('PRESTADOR');
-    expect(queries.execute.mock.calls[1][0].viewer).toBe('CLIENTE');
+    expect(queries.execute.mock.calls[0][0].actor).toEqual(provider);
+    expect(queries.execute.mock.calls[1][0].actor).toEqual(client);
   });
   it('atomically guards lifecycle with ownership, prior state and funded payment', async () => {
     await controller.start(1n, provider);
@@ -115,22 +127,23 @@ describe('Order authorization', () => {
       ForbiddenException,
     );
     expect(db.orderTimeline.create).toHaveBeenCalledTimes(1);
-    expect(notifications.notifyClientProviderOnTheWay).not.toHaveBeenCalled();
+    expect(notifications.enqueueOrder).not.toHaveBeenCalled();
   });
   it('tells the client the provider is on the way only after the transition', async () => {
     await expect(controller.onTheWay(1n, provider)).resolves.toEqual({
       id: '1',
       status: 'EM_DESLOCAMENTO',
     });
-    expect(notifications.notifyClientProviderOnTheWay).toHaveBeenCalledWith(
-      { email: 'cliente@proxi.test', name: 'Cliente' },
-      { id: 1n, serviceTitle: 'Pintura' },
+    expect(notifications.enqueueOrder).toHaveBeenCalledWith(
+      db,
+      'on-the-way',
+      1n,
     );
     db.order.updateMany.mockResolvedValue({ count: 0 });
     await expect(controller.onTheWay(1n, provider)).rejects.toThrow(
       ForbiddenException,
     );
-    expect(notifications.notifyClientProviderOnTheWay).toHaveBeenCalledTimes(1);
+    expect(notifications.enqueueOrder).toHaveBeenCalledTimes(1);
   });
 
   it.each(['AUTHORIZED', 'AUTORIZADO', 'PENDENTE', 'CREATED', 'REEMBOLSADO'])(

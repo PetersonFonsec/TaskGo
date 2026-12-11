@@ -337,4 +337,25 @@
       </section>
     </div>
   }
+  <nav aria-label="Páginas de pedidos" class="order-pagination">
+    <button
+      tgButton
+      appearance="outline"
+      size="sm"
+      [disabled]="ordersLoading() || page() === 1 || updating().size > 0"
+      (click)="changePage(-1)"
+    >
+      Anterior
+    </button>
+    <span aria-live="polite">Pedidos desta página · {{ page() }}</span>
+    <button
+      tgButton
+      appearance="outline"
+      size="sm"
+      [disabled]="ordersLoading() || !hasNextPage() || updating().size > 0"
+      (click)="changePage(1)"
+    >
+      Próxima
+    </button>
+  </nav>
 </main>

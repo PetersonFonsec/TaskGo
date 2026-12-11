@@ -1,8 +1,10 @@
 import { createHmac } from 'crypto';
+import { AbacatePayWebhookController } from './abacatepay-webhook.controller';
 import {
   ABACATEPAY_PUBLIC_KEY,
-  AbacatePayWebhookController,
-} from './abacatepay-webhook.controller';
+  AbacatePayWebhookVerifier,
+} from './abacatepay-webhook-verifier';
+import { AbacatePayWebhookService } from './abacatepay-webhook.service';
 
 describe('AbacatePay webhook security', () => {
   let controller: AbacatePayWebhookController,
@@ -45,13 +47,11 @@ describe('AbacatePay webhook security', () => {
     payments = { reconcilePayment: jest.fn() };
     settlements = { process: jest.fn() };
     controller = new AbacatePayWebhookController(
-      {
+      new AbacatePayWebhookVerifier({
         get: (key: string) =>
           key === 'payment.webhookSecret' ? 'secret' : false,
-      } as any,
-      prisma,
-      payments,
-      settlements,
+      } as any),
+      new AbacatePayWebhookService(prisma, payments, settlements),
     );
   });
   it('requires both secret and signature before database access', async () => {
@@ -113,5 +113,46 @@ describe('AbacatePay webhook security', () => {
     });
     await controller.webhook(req as any, secret, signature);
     expect(settlements.process).toHaveBeenCalledWith(1n);
+  });
+  it('rejects signed events from a different environment before financial work', async () => {
+    const [req, secret, signature] = signed({ ...payload, devMode: true });
+    await expect(
+      controller.webhook(req as any, secret, signature),
+    ).rejects.toThrow('Ambiente');
+    expect(prisma.paymentWebhookEvent.findUnique).not.toHaveBeenCalled();
+  });
+  it.each([
+    { ...payload, id: '' },
+    { ...payload, apiVersion: 1 },
+    { ...payload, devMode: 'false' },
+  ])('rejects malformed signed envelopes', async (body) => {
+    const [req, secret, signature] = signed(body);
+    await expect(
+      controller.webhook(req as any, secret, signature),
+    ).rejects.toThrow('Evento inválido');
+    expect(prisma.paymentWebhookEvent.findUnique).not.toHaveBeenCalled();
+  });
+  it('does not mark an event processed if reconciliation fails', async () => {
+    payments.reconcilePayment.mockRejectedValue(
+      new Error('gateway unavailable'),
+    );
+    const [req, secret, signature] = signed();
+    await expect(
+      controller.webhook(req as any, secret, signature),
+    ).rejects.toThrow('gateway unavailable');
+    expect(prisma.paymentWebhookEvent.upsert).not.toHaveBeenCalled();
+  });
+  it('requests a retry for transfer events whose settlement is not linked', async () => {
+    prisma.paymentSettlement.findUnique.mockResolvedValue(null);
+    const [req, secret, signature] = signed({
+      ...payload,
+      event: 'transfer.completed',
+      data: { transfer: { externalId: 'pending' } },
+    });
+    await expect(
+      controller.webhook(req as any, secret, signature),
+    ).rejects.toThrow('reenviar');
+    expect(prisma.paymentWebhookEvent.upsert).not.toHaveBeenCalled();
+    expect(settlements.process).not.toHaveBeenCalled();
   });
 });

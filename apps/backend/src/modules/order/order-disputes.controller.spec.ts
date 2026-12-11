@@ -1,3 +1,4 @@
+import { OrderDisputesService } from './order-disputes.service';
 import {
   OrderDisputesController,
   AdminOrderDisputesController,
@@ -26,7 +27,10 @@ describe('Order disputes', () => {
       },
     };
     tx.$transaction = jest.fn((callback) => callback(tx));
-    return { tx, controller: new OrderDisputesController(tx) };
+    return {
+      tx,
+      controller: new OrderDisputesController(new OrderDisputesService(tx)),
+    };
   }
   it('checks participation and stores the authenticated author', async () => {
     const { tx, controller } = setup();
@@ -70,7 +74,9 @@ describe('Order disputes', () => {
   });
   it('records the administrative decision without modifying payment', async () => {
     const { tx } = setup();
-    await new AdminOrderDisputesController(tx).resolve(
+    await new AdminOrderDisputesController(
+      new OrderDisputesService(tx),
+    ).resolve(
       5n,
       { status: 'RESOLVED', resolution: 'Acordo documentado com as partes.' },
       { [ADMIN_ACTOR_KEY]: { id: 7n } } as any,

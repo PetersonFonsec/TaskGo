@@ -23,7 +23,7 @@ import { AuthForgetDTO } from './commands/forgot-password/forgot-password.dto';
 import { AuthRegisterDTO } from './dto/auth-register.dto';
 import { GetUserQuery } from '../user/queries/get-user/get-user.query';
 import { Public } from '../../shared/decorators/public.decorator';
-import { ProviderHomeService } from './provider-home.service';
+import { ProviderHomeService } from '../provider/dashboard/provider-home.service';
 import { RefreshTokenService } from './refresh-token.service';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 

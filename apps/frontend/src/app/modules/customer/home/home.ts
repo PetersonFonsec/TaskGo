@@ -85,10 +85,22 @@ export class Home implements OnInit {
   });
 
   /** Primeiro nome de quem está logado; sem nome, só "Olá". */
-  readonly firstName = computed(() => this.#userLogged.user()?.user?.name?.trim().split(/\s+/)[0] ?? '');
+  readonly firstName = computed(
+    () => this.#userLogged.user()?.user?.name?.trim().split(/\s+/)[0] ?? '',
+  );
 
   readonly categories = signal<ICategory[]>([]);
   readonly orders = signal<OrdersResponse>([]);
+  readonly page = signal(1);
+  readonly hasNextPage = computed(() => this.orders().length === 25);
+
+  changePage(delta: number): void {
+    if (this.ordersLoading() || this.page() + delta < 1 || (delta > 0 && !this.hasNextPage()))
+      return;
+    this.page.update((page) => page + delta);
+    this.loadOrders();
+  }
+
   readonly ordersLoading = signal(true);
   readonly ordersError = signal(false);
   readonly agenda = computed(() => customerHomeAgenda(this.orders()));
@@ -107,7 +119,11 @@ export class Home implements OnInit {
         switchMap((userId) => {
           this.ordersLoading.set(true);
           this.ordersError.set(false);
-          return this.#order.getOrderByClient(userId).pipe(
+          return (
+            this.page() === 1
+              ? this.#order.getOrderByClient(userId)
+              : this.#order.getOrderByClient(userId, this.page())
+          ).pipe(
             map((orders): OrdersResult => ({ ok: true, orders })),
             catchError(() => of<OrdersResult>({ ok: false })),
           );

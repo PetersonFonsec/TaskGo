@@ -78,10 +78,18 @@ export class PushService {
    */
   async sendToUser(userId: bigint, message: PushMessage): Promise<void> {
     try {
-      await this.prisma.deviceToken.deleteMany({
-        where: { userId, sessionFamilyId: null },
-      });
-      const devices = await this.prisma.$queryRaw<Array<{ token: string }>>`
+      await this.sendToUserOrThrow(userId, message);
+    } catch (error) {
+      this.logger.error(`Falha ao enviar push: ${(error as Error).name}`);
+    }
+  }
+
+  /** Delivery-aware API used by the outbox. Transient errors must propagate. */
+  async sendToUserOrThrow(userId: bigint, message: PushMessage): Promise<void> {
+    await this.prisma.deviceToken.deleteMany({
+      where: { userId, sessionFamilyId: null },
+    });
+    const devices = await this.prisma.$queryRaw<Array<{ token: string }>>`
         SELECT d.token FROM device_tokens d
          WHERE d.usuario_id = ${userId}
            AND EXISTS (
@@ -91,20 +99,16 @@ export class PushService {
                 AND r.revoked_at IS NULL
                 AND r.used_at IS NULL
                 AND r.expires_at > (now() AT TIME ZONE 'UTC'))`;
-      if (devices.length === 0) return;
-      const { invalidTokens } = await this.transport.send(
-        devices.map((device) => device.token),
-        message,
-      );
-      if (invalidTokens.length > 0) {
-        await this.prisma.deviceToken.deleteMany({
-          where: { token: { in: invalidTokens } },
-        });
-      }
-    } catch (error) {
-      this.logger.error(
-        `Falha ao enviar push "${message.title}": ${(error as Error).message}`,
-      );
+    if (devices.length === 0) return;
+    const { invalidTokens, failedTokens } = await this.transport.send(
+      devices.map((device) => device.token),
+      message,
+    );
+    if (invalidTokens.length > 0) {
+      await this.prisma.deviceToken.deleteMany({
+        where: { token: { in: invalidTokens } },
+      });
     }
+    if (failedTokens?.length) throw new Error('Push delivery incomplete');
   }
 }

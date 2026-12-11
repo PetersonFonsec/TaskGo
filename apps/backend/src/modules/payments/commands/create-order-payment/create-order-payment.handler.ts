@@ -80,7 +80,11 @@ export class CreateOrderPaymentHandler
         amountCents,
         platformAmountCents,
         providerAmountCents,
-        customer: order.client,
+        customer: {
+          name: order.client.name,
+          email: order.client.email,
+          cpf: order.client.cpf,
+        },
       },
       destination,
     );

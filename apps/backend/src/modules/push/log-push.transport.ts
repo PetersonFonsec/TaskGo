@@ -17,6 +17,6 @@ export class LogPushTransport extends PushTransport {
     this.logger.log(
       `Push para ${tokens.length} aparelho(s) sem transporte FCM`,
     );
-    return { invalidTokens: [] };
+    return { invalidTokens: [], failedTokens: tokens };
   }
 }

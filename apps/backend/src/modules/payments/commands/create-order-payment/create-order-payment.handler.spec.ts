@@ -21,6 +21,7 @@ describe('CreateOrderPaymentHandler with durable creation claim', () => {
       finalPrice: 120,
       scheduledFor: new Date('2026-06-22T12:00:00.000Z'),
       client: {
+        id: 9007199254740993n,
         name: 'Cliente',
         email: 'test@example.com',
         cpf: '12345678901',
@@ -99,6 +100,20 @@ describe('CreateOrderPaymentHandler with durable creation claim', () => {
   });
   const command = () =>
     ({ orderId: 10n, clientId: 2n, payload: { method: 'PIX' } }) as any;
+  it('persists only gateway customer fields without serializing the internal bigint identity', async () => {
+    await handler.execute(command());
+    const expectedCustomer = {
+      name: 'Cliente',
+      email: 'test@example.com',
+      cpf: '12345678901',
+    };
+    expect(attempt.request.customer).toEqual(expectedCustomer);
+    expect(attempt.request.orderId).toBe('10');
+    expect(gateway.createPixPayment).toHaveBeenCalledWith(
+      expect.objectContaining({ customer: expectedCustomer, orderId: 10n }),
+    );
+    expect(order.client.id).toBe(9007199254740993n);
+  });
   it('persists allocation, destination and strategy and does not schedule pending PIX', async () => {
     const result = await handler.execute(command());
     expect(result.status).toBe('PENDENTE');

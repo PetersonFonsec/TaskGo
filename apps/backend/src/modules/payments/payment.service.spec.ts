@@ -189,4 +189,54 @@ describe('PaymentService financial integrity', () => {
     );
     expect(tx.paymentSettlement.upsert).not.toHaveBeenCalled();
   });
+  it('confirms completion and queues settlement using the same transaction', async () => {
+    const paidAt = new Date('2026-01-01T10:00:00Z');
+    payment.paidAt = paidAt;
+    await service.confirmCompletion(tx, payment);
+    expect(tx.paymentSettlement.upsert).toHaveBeenCalledTimes(1);
+    expect(tx.payment.update).toHaveBeenCalledWith({
+      where: { id: payment.id },
+      data: { status: 'PAGO', capturedAt: paidAt, paidAt },
+      select: { status: true, paidAt: true },
+    });
+    expect(gateway.getCharge).not.toHaveBeenCalled();
+  });
+  it.each(['PENDENTE', 'REEMBOLSADO', 'CANCELADO'])(
+    'rejects completion for %s before financial writes',
+    async (status) => {
+      payment.status = status;
+      await expect(service.confirmCompletion(tx, payment)).rejects.toThrow(
+        'não permite conclusão',
+      );
+      expect(tx.paymentSettlement.upsert).not.toHaveBeenCalled();
+      expect(tx.payment.update).not.toHaveBeenCalled();
+    },
+  );
+  it('rejects completion for non-PIX payments', async () => {
+    payment.method = 'CARTAO';
+    await expect(service.confirmCompletion(tx, payment)).rejects.toThrow(
+      'apenas para PIX',
+    );
+    expect(tx.paymentSettlement.upsert).not.toHaveBeenCalled();
+    expect(tx.payment.update).not.toHaveBeenCalled();
+  });
+  it.each(['refundRequestedAt', 'settlementBlockedAt'])(
+    'rejects completion when %s is set',
+    async (field) => {
+      payment[field] = new Date();
+      await expect(service.confirmCompletion(tx, payment)).rejects.toThrow(
+        'em análise',
+      );
+      expect(tx.payment.update).not.toHaveBeenCalled();
+    },
+  );
+  it('propagates failure to the caller transaction before updating payment', async () => {
+    tx.paymentSettlement.upsert.mockRejectedValue(
+      new Error('outbox unavailable'),
+    );
+    await expect(service.confirmCompletion(tx, payment)).rejects.toThrow(
+      'outbox unavailable',
+    );
+    expect(tx.payment.update).not.toHaveBeenCalled();
+  });
 });

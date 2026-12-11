@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { OrderStatus, PaymentStatus } from '@prisma/client';
 
-import { PrismaService } from '../../prisma/prisma.service';
+import { PrismaService } from '../../../prisma/prisma.service';
 
 const DASHBOARD_TIMEZONE = 'America/Sao_Paulo';
 const ACTIVE_ORDER_STATUSES = new Set<OrderStatus>([

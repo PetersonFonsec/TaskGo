@@ -123,9 +123,14 @@ describe('PushService', () => {
       { token: 'device-b' },
       { token: 'device-c' },
     ];
-    transport.send.mockResolvedValue({ invalidTokens: ['device-c'] });
+    transport.send.mockResolvedValue({
+      invalidTokens: ['device-c'],
+      failedTokens: ['device-b'],
+    });
 
-    await service.sendToUser(7n, { title: 't', body: 'b' });
+    await expect(
+      service.sendToUserOrThrow(7n, { title: 't', body: 'b' }),
+    ).rejects.toThrow('Push delivery incomplete');
 
     // 1ª chamada: limpeza dos legados sem sessão; 2ª: só o token inválido.
     expect(prisma.deviceToken.deleteMany).toHaveBeenCalledTimes(2);
