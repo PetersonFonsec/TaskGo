@@ -1,8 +1,6 @@
 # Notifications
 
-NotificationService owns event content and channel delivery. The legacy
-NotificationEmailService resolves IDs and delegates; it owns no templates or URL
-rules. Links resolve NOTIFICATION_FRONTEND_URL, then FRONTEND_URL, then the first
+NotificationService owns event content and channel delivery. WelcomeEmailHandler resolves the registered user and delegates to notifyWelcome. Links resolve NOTIFICATION_FRONTEND_URL, then FRONTEND_URL, then the first
 PUBLIC_FRONTEND_ORIGINS, then localhost locally. Invalid protocols and non-HTTPS
 production URLs fail configuration.
 

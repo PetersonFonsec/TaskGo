@@ -1,11 +1,10 @@
-import { NotificationService } from '../notification/notification.service';
-import { resolveNotificationFrontendUrl } from '../notification/notification-url';
+import { NotificationService } from './notification.service';
+import { resolveNotificationFrontendUrl } from './notification-url';
 import { Logger } from '@nestjs/common';
-import { NotificationEmailService } from './notification-email.service';
-import { WelcomeEmailHandler } from './notifications.module';
+import { WelcomeEmailHandler } from './welcome-email.handler';
 
 describe('Transactional notification emails', () => {
-  let service: NotificationEmailService;
+  let service: NotificationService;
   let mail: any;
   let prisma: any;
   let config: Record<string, string>;
@@ -20,29 +19,19 @@ describe('Transactional notification emails', () => {
           .fn()
           .mockResolvedValue({ name: 'Ana', email: 'ana@example.com' }),
       },
-      order: {
-        findUniqueOrThrow: jest.fn().mockResolvedValue({
-          scheduledFor: new Date('2026-09-20T15:00:00Z'),
-          client: { name: 'Ana', email: 'ana@example.com' },
-          service: {
-            title: 'Limpeza',
-            provider: { user: { name: 'João', email: 'joao@example.com' } },
-          },
-        }),
-      },
     };
-    service = new NotificationEmailService(
-      prisma,
-      new NotificationService(mail, {
-        get: (key: string) => config[key],
-      } as any),
-    );
+    service = new NotificationService(mail, {
+      get: (key: string) => config[key],
+    } as any);
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
   });
   afterEach(() => jest.restoreAllMocks());
 
   it('sends welcome from the committed user event', async () => {
-    await new WelcomeEmailHandler(service).handle({ user: { id: '7' } } as any);
+    await new WelcomeEmailHandler(prisma, service).handle({
+      user: { id: '7' },
+    } as any);
+    expect(mail.send).toHaveBeenCalledTimes(1);
     expect(prisma.user.findUniqueOrThrow).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: 7n } }),
     );
@@ -65,7 +54,19 @@ describe('Transactional notification emails', () => {
   ] as const)(
     'sends %s to the correct recipient and action',
     async (kind, to, path) => {
-      await service.order(kind, 42n);
+      const order = {
+        id: 42n,
+        serviceTitle: 'Limpeza',
+        scheduledFor: new Date('2026-09-20T15:00:00Z'),
+      };
+      const client = { name: 'Ana', email: 'ana@example.com' };
+      const provider = { name: 'João', email: 'joao@example.com' };
+      await {
+        requested: () => service.notifyProviderNewOrder(provider, order),
+        accepted: () => service.notifyClientOrderAccepted(client, order),
+        finished: () => service.notifyClientServiceFinished(client, order),
+        review: () => service.notifyClientReviewRequested(client, order),
+      }[kind]();
       expect(mail.send).toHaveBeenCalledTimes(1);
       expect(mail.send).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -88,12 +89,27 @@ describe('Transactional notification emails', () => {
 
   it('does not fail an already committed action or leak provider errors', async () => {
     mail.send.mockRejectedValue(new Error('secret provider credential'));
-    await expect(service.order('accepted', 42n)).resolves.toBeUndefined();
+    await expect(
+      service.notifyClientOrderAccepted(
+        { name: 'Ana', email: 'ana@example.com' },
+        { id: 42n, serviceTitle: 'Limpeza' },
+      ),
+    ).resolves.toBeUndefined();
     expect(Logger.prototype.error).toHaveBeenCalledWith(
       'Falha ao enviar notificação por e-mail',
     );
   });
 
+  it('uses the first public origin when explicit URLs are absent', () => {
+    expect(
+      resolveNotificationFrontendUrl({
+        get: (key: string) =>
+          key === 'PUBLIC_FRONTEND_ORIGINS'
+            ? ' , https://first.example.test/,https://second.example.test'
+            : undefined,
+      } as any),
+    ).toBe('https://first.example.test');
+  });
   it.each(['insecure', 'invalid'])(
     'does not send with %s configuration',
     async (scenario) => {
