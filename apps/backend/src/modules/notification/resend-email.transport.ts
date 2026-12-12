@@ -14,6 +14,17 @@ export interface ResendTransportOptions {
 
 /** Erro da API do Resend sem destinatário nem corpo, seguro para logs. */
 export class ResendDeliveryError extends Error {
+  get classification(): 'permanent' | 'ambiguous' | 'transient' {
+    if (this.status === null || this.status === 408 || this.status >= 500)
+      return 'ambiguous';
+    if (
+      this.status === 429 ||
+      (this.status === 409 && this.code === 'concurrent_idempotent_requests')
+    )
+      return 'transient';
+    return 'permanent';
+  }
+
   constructor(
     readonly status: number | null,
     readonly code: string,
@@ -23,16 +34,32 @@ export class ResendDeliveryError extends Error {
   }
 }
 
-const RETRYABLE_STATUS = new Set([408, 409, 429, 500, 502, 503, 504]);
+// Never relay provider text or arbitrary error names into logs.
+const SAFE_CODES = new Set([
+  'concurrent_idempotent_requests',
+  'invalid_idempotent_request',
+  'invalid_idempotency_key',
+  'validation_error',
+  'rate_limit_exceeded',
+  'daily_quota_exceeded',
+  'monthly_quota_exceeded',
+  'invalid_api_key',
+  'missing_api_key',
+  'restricted_api_key',
+  'invalid_permission',
+  'internal_server_error',
+  'application_error',
+]);
 const TAG_VALUE = /^[A-Za-z0-9_-]{1,256}$/;
 
 /**
  * Entrega pela API HTTP do Resend (https://resend.com/docs/api-reference/emails/send-email).
  * Repete falhas transitórias (timeout, 429 e 5xx) com a mesma Idempotency-Key,
- * então uma retentativa nunca duplica o e-mail.
+ * respeitando a janela do provedor. O outbox agenda suas próprias tentativas.
  */
 export class ResendEmailTransport extends EmailTransport {
   readonly configured = true;
+  readonly provider = 'resend';
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
   private readonly maxAttempts: number;
@@ -57,7 +84,19 @@ export class ResendEmailTransport extends EmailTransport {
       ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
 
-  async send(message: EmailMessage): Promise<void> {
+  send(message: EmailMessage): Promise<void> {
+    return this.submit(message, this.maxAttempts, false);
+  }
+
+  sendOutbox(message: EmailMessage): Promise<void> {
+    return this.submit(message, 1, true);
+  }
+
+  private async submit(
+    message: EmailMessage,
+    attempts: number,
+    requireReceipt: boolean,
+  ): Promise<void> {
     const body = JSON.stringify({
       from: this.from,
       to: [message.to],
@@ -79,7 +118,7 @@ export class ResendEmailTransport extends EmailTransport {
       null,
       'not_sent',
     );
-    for (let attempt = 1; attempt <= this.maxAttempts; attempt++) {
+    for (let attempt = 1; attempt <= attempts; attempt++) {
       let response: Response;
       try {
         response = await this.fetchFn(`${this.baseUrl}/emails`, {
@@ -93,18 +132,29 @@ export class ResendEmailTransport extends EmailTransport {
           null,
           (error as Error)?.name === 'TimeoutError' ? 'timeout' : 'network',
         );
-        if (attempt < this.maxAttempts) await this.sleep(this.backoff(attempt));
+        if (attempt < attempts) await this.sleep(this.backoff(attempt));
         continue;
       }
-      if (response.ok) return;
+      if (response.ok) {
+        if (!requireReceipt) return;
+        const receipt: unknown = await response.json().catch(() => null);
+        if (
+          receipt &&
+          typeof receipt === 'object' &&
+          'id' in receipt &&
+          typeof receipt.id === 'string' &&
+          receipt.id.trim()
+        )
+          return;
+        throw new ResendDeliveryError(null, 'missing_receipt');
+      }
 
       lastError = new ResendDeliveryError(
         response.status,
         await this.errorCode(response),
       );
-      if (!RETRYABLE_STATUS.has(response.status)) throw lastError;
-      if (attempt < this.maxAttempts)
-        await this.sleep(this.backoff(attempt, response));
+      if (lastError.classification === 'permanent') throw lastError;
+      if (attempt < attempts) await this.sleep(this.backoff(attempt, response));
     }
     throw lastError;
   }
@@ -120,7 +170,9 @@ export class ResendEmailTransport extends EmailTransport {
   private async errorCode(response: Response): Promise<string> {
     try {
       const payload = (await response.json()) as { name?: unknown };
-      return typeof payload?.name === 'string' ? payload.name : 'unknown';
+      return typeof payload?.name === 'string' && SAFE_CODES.has(payload.name)
+        ? payload.name
+        : 'unknown';
     } catch {
       return 'unknown';
     }

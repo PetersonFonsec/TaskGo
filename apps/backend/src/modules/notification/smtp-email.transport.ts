@@ -5,6 +5,7 @@ import { EmailMessage, EmailTransport } from './email-transport';
 /** Alternativa ao Resend, útil para testes locais com Mailpit/MailHog. */
 export class SmtpEmailTransport extends EmailTransport {
   readonly configured = true;
+  readonly provider = 'smtp';
 
   constructor(
     private readonly smtpUrl: string,
