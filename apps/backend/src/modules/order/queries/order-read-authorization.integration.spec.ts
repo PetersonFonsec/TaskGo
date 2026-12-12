@@ -1,3 +1,4 @@
+import { integrationDatabase } from '../../../../test/integration-database';
 import {
   ForbiddenException,
   NotFoundException,
@@ -12,7 +13,7 @@ import { OrderExpirationPolicy } from '../expiration/order-expiration.policy';
 import { GetOrderDetailsHandler } from './get-order-details/get-order-details.handler';
 import { GetOrderSummaryHandler } from './get-order-summary/get-order-summary.handler';
 
-const url = process.env.ORDER_TEST_DATABASE_URL;
+const url = integrationDatabase('ORDER_TEST_DATABASE_URL');
 const suite = url ? describe : describe.skip;
 
 suite('Order read authorization in direct handler calls', () => {
@@ -31,13 +32,6 @@ suite('Order read authorization in direct handler calls', () => {
   });
 
   beforeAll(async () => {
-    const parsed = new URL(url!);
-    if (
-      !['127.0.0.1', 'localhost'].includes(parsed.hostname) ||
-      parsed.port !== '55432' ||
-      !parsed.pathname.includes('test')
-    )
-      throw new Error('Use isolated test database on port 55432');
     db = new PrismaClient({ datasources: { db: { url: url! } } });
     clientId = (await db.user.create({ data: user('CLIENTE') })).id;
     outsiderId = (await db.user.create({ data: user('CLIENTE') })).id;

@@ -1,3 +1,4 @@
+import { integrationDatabase } from '../../../../../test/integration-database';
 import { ConflictException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
@@ -9,7 +10,7 @@ import {
 import { NotificationOutboxService } from '../../../notification/notification-outbox.service';
 import { NotificationService } from '../../../notification/notification.service';
 
-const url = process.env.ORDER_TEST_DATABASE_URL;
+const url = integrationDatabase('ORDER_TEST_DATABASE_URL');
 const suite = url ? describe : describe.skip;
 suite('Order transition atomicity with PostgreSQL', () => {
   let db: PrismaClient;
@@ -26,13 +27,6 @@ suite('Order transition atomicity with PostgreSQL', () => {
   });
 
   beforeAll(async () => {
-    const parsed = new URL(url!);
-    if (
-      !['127.0.0.1', 'localhost'].includes(parsed.hostname) ||
-      parsed.port !== '55432' ||
-      !parsed.pathname.includes('test')
-    )
-      throw new Error('Use isolated test database on port 55432');
     db = new PrismaClient({ datasources: { db: { url: url! } } });
     clientId = (await db.user.create({ data: user('CLIENTE') })).id;
     providerId = (

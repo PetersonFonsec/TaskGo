@@ -1,3 +1,4 @@
+import { integrationDatabase } from '../../../test/integration-database';
 import { ConflictException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
@@ -7,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CategoryServicesService } from './category-services.service';
 
-const databaseUrl = process.env.PROXI_TEST_DATABASE_URL;
+const databaseUrl = integrationDatabase('PROXI_TEST_DATABASE_URL');
 const describeDatabase = databaseUrl ? describe : describe.skip;
 
 describeDatabase('Subcategory normalized-name uniqueness (PostgreSQL)', () => {
@@ -34,7 +35,7 @@ describeDatabase('Subcategory normalized-name uniqueness (PostgreSQL)', () => {
       ['db', 'execute', '--url', url.toString(), '--stdin'],
       {
         cwd: backend,
-        input: sql,
+        input: `SET search_path TO "${schema}";\n${sql}`,
         encoding: 'utf8',
         timeout: 20_000,
       },
@@ -42,12 +43,6 @@ describeDatabase('Subcategory normalized-name uniqueness (PostgreSQL)', () => {
   }
 
   beforeAll(async () => {
-    if (
-      !['127.0.0.1', 'localhost'].includes(url.hostname) ||
-      url.port !== '55432' ||
-      !['/taskgo_test', '/taskgo_abacatepay_verify'].includes(url.pathname)
-    )
-      throw new Error('Use isolated test database on port 55432');
     await prisma.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
     schemaCreated = true;
     const setup = execute(`
@@ -74,9 +69,10 @@ describeDatabase('Subcategory normalized-name uniqueness (PostgreSQL)', () => {
   });
 
   beforeEach(async () => {
+    if (!schemaCreated) throw new Error('Missing catalog test schema');
     await prisma.subcategory.deleteMany();
     await prisma.$executeRawUnsafe(
-      'DROP INDEX IF EXISTS subcategories_category_id_normalized_name_key',
+      `DROP INDEX IF EXISTS "${schema}".subcategories_category_id_normalized_name_key`,
     );
     const result = execute(migration);
     if (result.status !== 0) throw new Error(result.stderr);
@@ -84,7 +80,7 @@ describeDatabase('Subcategory normalized-name uniqueness (PostgreSQL)', () => {
 
   it('aborts preflight without deleting or renaming existing duplicates', async () => {
     await prisma.$executeRawUnsafe(
-      'DROP INDEX subcategories_category_id_normalized_name_key',
+      `DROP INDEX "${schema}".subcategories_category_id_normalized_name_key`,
     );
     await service.create('1', { name: 'Faxina' });
     await service.create('1', { name: ' FAXINA ' });

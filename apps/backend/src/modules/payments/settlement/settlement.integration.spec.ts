@@ -1,3 +1,4 @@
+import { integrationDatabase } from '../../../../test/integration-database';
 import { PrismaClient } from '@prisma/client';
 import { SettlementService } from './settlement.service';
 import { PaymentService } from '../payment.service';
@@ -5,7 +6,7 @@ import { CreateOrderPaymentHandler } from '../commands/create-order-payment/crea
 import { SettlementStrategies } from './settlement-strategies';
 import { PixTransferStrategy } from './pix-transfer.strategy';
 
-const databaseUrl = process.env.PAYMENT_TEST_DATABASE_URL;
+const databaseUrl = integrationDatabase('PAYMENT_TEST_DATABASE_URL');
 const describeDatabase = databaseUrl ? describe : describe.skip;
 describeDatabase('AbacatePay concurrency with PostgreSQL', () => {
   let db: PrismaClient,
@@ -25,11 +26,6 @@ describeDatabase('AbacatePay concurrency with PostgreSQL', () => {
   };
   let strategies: SettlementStrategies;
   beforeAll(async () => {
-    if (
-      !databaseUrl ||
-      new URL(databaseUrl).pathname !== '/taskgo_abacatepay_verify'
-    )
-      throw new Error('Use only the isolated verification database');
     db = new PrismaClient({ datasources: { db: { url: databaseUrl } } });
     await db.$connect();
     strategies = new SettlementStrategies(new PixTransferStrategy(gateway));

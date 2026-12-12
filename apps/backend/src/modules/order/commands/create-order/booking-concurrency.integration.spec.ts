@@ -1,3 +1,4 @@
+import { integrationDatabase } from '../../../../../test/integration-database';
 import { OrderDisputesService } from '../../order-disputes.service';
 import { ListClientOrdersHandler } from '../../queries/list-client-orders/list-client-orders.handler';
 import { BookingAvailabilityPolicy } from '../../policies/booking-availability.policy';
@@ -8,7 +9,7 @@ import { CreateOrderCommand } from './create-order.command';
 import { ProviderService } from '../../../provider/provider.service';
 import { providerCoverageWhere } from '../../../provider/coverage';
 
-const databaseUrl = process.env.PROXI_TEST_DATABASE_URL;
+const databaseUrl = integrationDatabase('PROXI_TEST_DATABASE_URL');
 const integration = databaseUrl ? describe : describe.skip;
 
 integration('Isolated PostgreSQL booking and geographic integrity', () => {
@@ -19,14 +20,6 @@ integration('Isolated PostgreSQL booking and geographic integrity', () => {
   let serviceIds: bigint[];
   let scheduledFor: string;
   beforeAll(async () => {
-    const url = new URL(databaseUrl!);
-    if (
-      !['127.0.0.1', 'localhost'].includes(url.hostname) ||
-      !['/proxi_verify', '/taskgo_abacatepay_verify'].includes(url.pathname)
-    )
-      throw new Error(
-        'Integration tests require the explicit isolated proxi_verify database',
-      );
     db = new PrismaClient({ datasources: { db: { url: databaseUrl! } } });
     const suffix = randomUUID();
     const provider = await db.user.create({

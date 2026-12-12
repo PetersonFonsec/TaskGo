@@ -51,7 +51,7 @@ Os exemplos com `.invalid` ilustram o formato. Use as origens HTTPS reais que vo
 | ORDER_EXPIRATION_ENABLED / ORDER_EXPIRATION_INTERVAL_SECONDS | Opcionais | Worker de expiração e período da varredura | `true` / `300` |
 | ORDER_APPROVAL_TIMEOUT_HOURS / ORDER_PAYMENT_TIMEOUT_HOURS | Opcionais | Prazos de aprovação e pagamento | `12` / `2` |
 | OTEL_SDK_DISABLED / OTEL_EXPORTER_OTLP_ENDPOINT | Opcionais | A imagem inicia com tracing desativado. Para integrar um coletor, habilite o SDK e configure o endpoint OTLP **gRPC** acessível pela API | `true` por padrão na imagem. No Compose local o coletor usa porta 4317 |
-| ALLOW_DEMO_SEED / PROXI_TEST_DATABASE_URL / PAYMENT_TEST_DATABASE_URL | Somente desenvolvimento/teste | Opt-in de demonstração / URL do banco isolado de integração | Omitir no Railway |
+| ALLOW_DEMO_SEED / PROXI_TEST_DATABASE_URL / PAYMENT_TEST_DATABASE_URL / ORDER_TEST_DATABASE_URL / NOTIFICATION_TEST_DATABASE_URL | Somente desenvolvimento/teste | Opt-in de demonstração / URL do banco isolado de integração | Omitir no Railway |
 | PAGARME_CAPABILITY_SANDBOX, PAGARME_BASE_URL, PAGARME_SECRET_KEY, PAGARME_CAPABILITY_RECIPIENT_ID, PAGARME_CAPABILITY_RECIPIENT_PAYLOAD, PAGARME_CAPABILITY_BANK_PAYLOAD, PAGARME_CAPABILITY_IDEMPOTENCY_KEY | Somente ensaios legados de sandbox | Verificação de capacidades do antigo gateway | Omitir no Railway |
 
 Selecione a referência pelo nome exato do serviço PostgreSQL em **Variables → Add Reference**. Confirme no painel que a variável escolhida aponta para o host privado. Mantenha JWT, banco, gateway, SMTP, FCM e token de imagens exclusivamente na API. [Variáveis de referência](https://docs.railway.com/variables) · [Conexão privada](https://docs.railway.com/pricing/cost-control)
@@ -71,7 +71,7 @@ docker build -t taskgo-api:local .
 bash scripts/ci/smoke-backend-image.sh taskgo-api:local
 ```
 
-O ensaio cria uma rede Docker privada e um PostgreSQL 17 volátil. Aplica as migrations duas vezes para verificar uma nova release sem SQL pendente, verifica o usuário não-root, bcrypt, a guarda administrativa e a porta 8197, interrompe o banco e confere o encerramento do processo. O script remove os recursos do ensaio ao sair. A suíte Jest usa `npm run test:ci --workspace apps/backend`. Para incluir concorrência e refresh tokens, use um PostgreSQL local descartável chamado `taskgo_abacatepay_verify`, configure `DATABASE_URL`, `PROXI_TEST_DATABASE_URL` e `PAYMENT_TEST_DATABASE_URL` para ele e aplique `npm run prisma:deploy --workspace apps/backend` antes dos testes.
+O ensaio cria uma rede Docker privada e um PostgreSQL 17 volátil. Aplica as migrations duas vezes para verificar uma nova release sem SQL pendente, verifica o usuário não-root, bcrypt, a guarda administrativa e a porta 8197, interrompe o banco e confere o encerramento do processo. O script remove os recursos do ensaio ao sair. A suíte Jest usa `npm run test:ci --workspace apps/backend`. Para incluir todas as integrações, use um PostgreSQL descartável em `localhost:55432/taskgo_abacatepay_verify`, configure `DATABASE_URL`, `PROXI_TEST_DATABASE_URL`, `PAYMENT_TEST_DATABASE_URL`, `ORDER_TEST_DATABASE_URL` e `NOTIFICATION_TEST_DATABASE_URL` para ele e aplique `npm run prisma:deploy --workspace apps/backend` antes dos testes.
 
 ## Primeiro deploy
 

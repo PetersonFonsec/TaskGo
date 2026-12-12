@@ -106,7 +106,10 @@ jobs:
         run: npx nx run design-tokens:test --skip-nx-cache
       - name: Test backend including database integrations
         run: |
-          export PROXI_TEST_DATABASE_URL="$DATABASE_URL"
+          export PROXI_TEST_DATABASE_URL="${DATABASE_URL:?Missing isolated database URL}"
+          export PAYMENT_TEST_DATABASE_URL="${DATABASE_URL:?Missing isolated database URL}"
+          export ORDER_TEST_DATABASE_URL="${DATABASE_URL:?Missing isolated database URL}"
+          export NOTIFICATION_TEST_DATABASE_URL="${DATABASE_URL:?Missing isolated database URL}"
           npm run test:ci --workspace apps/backend
       - name: Test frontend in ChromeHeadless
         if: needs.scope.outputs.web == 'true'

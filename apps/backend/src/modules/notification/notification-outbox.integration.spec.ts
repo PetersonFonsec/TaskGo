@@ -1,10 +1,11 @@
+import { integrationDatabase } from '../../../test/integration-database';
 import { PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { NotificationOutboxService } from './notification-outbox.service';
 import { NotificationService } from './notification.service';
 import { OrderTransitionsService } from '../order/order-transitions.service';
 
-const url = process.env.NOTIFICATION_TEST_DATABASE_URL;
+const url = integrationDatabase('NOTIFICATION_TEST_DATABASE_URL');
 const suite = url ? describe : describe.skip;
 
 suite('Notification outbox database recovery', () => {
@@ -48,13 +49,6 @@ suite('Notification outbox database recovery', () => {
       >`SELECT * FROM notification_outbox WHERE id=${id}`
     )[0];
   beforeAll(async () => {
-    const parsed = new URL(url!);
-    if (
-      !['127.0.0.1', 'localhost'].includes(parsed.hostname) ||
-      parsed.port !== '55432' ||
-      !parsed.pathname.includes('test')
-    )
-      throw new Error('Use isolated test database on port 55432');
     db = new PrismaClient({ datasources: { db: { url: url! } } });
     const user = await db.user.create({
       data: {

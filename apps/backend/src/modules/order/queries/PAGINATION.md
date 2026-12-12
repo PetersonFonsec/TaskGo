@@ -24,4 +24,5 @@ requisições podem deslocar registros. Não há busca automática de todo o his
 
 Os testes de banco em `order-pagination.integration.spec.ts` usam
 `ORDER_TEST_DATABASE_URL` e exigem PostgreSQL local descartável na porta 55432,
-com `test` no nome do banco. Sem essa variável, a suíte de integração é ignorada.
+com o banco `taskgo_test` ou `taskgo_abacatepay_verify`. O CI usa `proxi_verify`
+na porta 5432. Sem essa variável, a suíte é ignorada localmente e falha no GitHub Actions.

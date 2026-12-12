@@ -1,3 +1,4 @@
+import { integrationDatabase } from '../../../../test/integration-database';
 import { BadRequestException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
@@ -5,7 +6,7 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { ConfirmOrderCompletionHandler } from '../commands/confirm-order-completion/confirm-order-completion.handler';
 import { OrderDisputesService } from '../order-disputes.service';
 
-const url = process.env.ORDER_TEST_DATABASE_URL;
+const url = integrationDatabase('ORDER_TEST_DATABASE_URL');
 const suite = url ? describe : describe.skip;
 
 suite('Confirmation revalidation against concurrent disputes', () => {
@@ -23,13 +24,6 @@ suite('Confirmation revalidation against concurrent disputes', () => {
   });
 
   beforeAll(async () => {
-    const parsed = new URL(url!);
-    if (
-      !['127.0.0.1', 'localhost'].includes(parsed.hostname) ||
-      parsed.port !== '55432' ||
-      !parsed.pathname.includes('test')
-    )
-      throw new Error('Use isolated test database on port 55432');
     db = new PrismaClient({ datasources: { db: { url: url! } } });
     clientId = (await db.user.create({ data: user('CLIENTE') })).id;
     providerId = (

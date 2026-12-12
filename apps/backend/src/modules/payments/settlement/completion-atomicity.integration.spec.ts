@@ -1,10 +1,11 @@
+import { integrationDatabase } from '../../../../test/integration-database';
 import { PrismaClient } from '@prisma/client';
 import { ConfirmOrderCompletionHandler } from '../../order/commands/confirm-order-completion/confirm-order-completion.handler';
 import { PaymentService } from '../payment.service';
 import { SettlementStrategies } from './settlement-strategies';
 import { PixTransferStrategy } from './pix-transfer.strategy';
 
-const databaseUrl = process.env.PAYMENT_TEST_DATABASE_URL;
+const databaseUrl = integrationDatabase('PAYMENT_TEST_DATABASE_URL');
 const describeDatabase = databaseUrl ? describe : describe.skip;
 describeDatabase(
   'Atomic order completion and financial writes (PostgreSQL)',
@@ -26,13 +27,6 @@ describeDatabase(
     };
     let strategies: SettlementStrategies;
     beforeAll(async () => {
-      if (
-        !databaseUrl ||
-        new URL(databaseUrl).pathname !== '/taskgo_abacatepay_verify' ||
-        !['localhost', '127.0.0.1'].includes(new URL(databaseUrl).hostname) ||
-        new URL(databaseUrl).port !== '55432'
-      )
-        throw new Error('Use only the isolated verification database');
       db = new PrismaClient({ datasources: { db: { url: databaseUrl } } });
       await db.$connect();
       strategies = new SettlementStrategies(new PixTransferStrategy(gateway));
