@@ -20,6 +20,7 @@ describe('Cancel order by provider', () => {
       service: { providerId: 42n },
     };
     db = {
+      $transaction: jest.fn((fn) => fn(db)),
       order: {
         findUnique: jest.fn(async () => order),
         update: jest.fn().mockResolvedValue({ id: 1n, status: 'CANCELADO' }),
@@ -27,7 +28,7 @@ describe('Cancel order by provider', () => {
     };
     payments = { cancelPayment: jest.fn() };
     handler = new CancelOrderByProviderHandler(db, payments, {
-      notifyClientOrderCanceledByProvider: jest.fn(),
+      enqueueOrder: jest.fn(),
     } as any);
   });
 
@@ -111,7 +112,7 @@ describe('Cancel order by provider notifications', () => {
   let order: any;
   let db: any;
   let payments: { cancelPayment: jest.Mock };
-  let notifications: { notifyClientOrderCanceledByProvider: jest.Mock };
+  let notifications: { enqueueOrder: jest.Mock };
   let handler: CancelOrderByProviderHandler;
 
   beforeEach(() => {
@@ -122,6 +123,7 @@ describe('Cancel order by provider notifications', () => {
       service: { title: 'Pintura', providerId: 42n },
     };
     db = {
+      $transaction: jest.fn((fn) => fn(db)),
       order: {
         findUnique: jest.fn(async () => order),
         update: jest.fn().mockResolvedValue({ id: 1n, status: 'CANCELADO' }),
@@ -130,7 +132,7 @@ describe('Cancel order by provider notifications', () => {
     payments = {
       cancelPayment: jest.fn().mockResolvedValue({ status: 'CANCELADO' }),
     };
-    notifications = { notifyClientOrderCanceledByProvider: jest.fn() };
+    notifications = { enqueueOrder: jest.fn() };
     handler = new CancelOrderByProviderHandler(
       db,
       payments as any,
@@ -145,12 +147,10 @@ describe('Cancel order by provider notifications', () => {
       } as any),
     );
 
-    expect(
-      notifications.notifyClientOrderCanceledByProvider,
-    ).toHaveBeenCalledWith(
-      client,
-      { id: 1n, serviceTitle: 'Pintura' },
-      { refused: true, refunded: false },
+    expect(notifications.enqueueOrder).toHaveBeenCalledWith(
+      db,
+      { kind: 'canceled', refused: true, refunded: false },
+      1n,
     );
   });
 
@@ -164,12 +164,10 @@ describe('Cancel order by provider notifications', () => {
       } as any),
     );
 
-    expect(
-      notifications.notifyClientOrderCanceledByProvider,
-    ).toHaveBeenCalledWith(
-      client,
-      { id: 1n, serviceTitle: 'Pintura' },
-      { refused: false, refunded: true },
+    expect(notifications.enqueueOrder).toHaveBeenCalledWith(
+      db,
+      { kind: 'canceled', refused: false, refunded: true },
+      1n,
     );
   });
 
@@ -184,8 +182,6 @@ describe('Cancel order by provider notifications', () => {
       ),
     ).rejects.toThrow('gateway timeout');
     expect(db.order.update).not.toHaveBeenCalled();
-    expect(
-      notifications.notifyClientOrderCanceledByProvider,
-    ).not.toHaveBeenCalled();
+    expect(notifications.enqueueOrder).not.toHaveBeenCalled();
   });
 });

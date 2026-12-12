@@ -1,3 +1,7 @@
+import { integrationDatabase } from '../../../../../test/integration-database';
+import { OrderDisputesService } from '../../order-disputes.service';
+import { ListClientOrdersHandler } from '../../queries/list-client-orders/list-client-orders.handler';
+import { BookingAvailabilityPolicy } from '../../policies/booking-availability.policy';
 import { PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { CreateOrderHandler } from './create-order.handler';
@@ -5,7 +9,7 @@ import { CreateOrderCommand } from './create-order.command';
 import { ProviderService } from '../../../provider/provider.service';
 import { providerCoverageWhere } from '../../../provider/coverage';
 
-const databaseUrl = process.env.PROXI_TEST_DATABASE_URL;
+const databaseUrl = integrationDatabase('PROXI_TEST_DATABASE_URL');
 const integration = databaseUrl ? describe : describe.skip;
 
 integration('Isolated PostgreSQL booking and geographic integrity', () => {
@@ -16,14 +20,6 @@ integration('Isolated PostgreSQL booking and geographic integrity', () => {
   let serviceIds: bigint[];
   let scheduledFor: string;
   beforeAll(async () => {
-    const url = new URL(databaseUrl!);
-    if (
-      !['127.0.0.1', 'localhost'].includes(url.hostname) ||
-      !['/proxi_verify', '/taskgo_abacatepay_verify'].includes(url.pathname)
-    )
-      throw new Error(
-        'Integration tests require the explicit isolated proxi_verify database',
-      );
     db = new PrismaClient({ datasources: { db: { url: databaseUrl! } } });
     const suffix = randomUUID();
     const provider = await db.user.create({
@@ -113,8 +109,8 @@ integration('Isolated PostgreSQL booking and geographic integrity', () => {
   it('allows only one simultaneous reservation across two services of the same provider', async () => {
     const handler = new CreateOrderHandler(
       db as any,
-      new ProviderService(db as any),
-      { notifyProviderNewOrder: jest.fn() } as any,
+      new BookingAvailabilityPolicy(new ProviderService(db as any)),
+      { enqueueOrder: jest.fn() } as any,
     );
     const results = await Promise.allSettled(
       serviceIds.map((serviceId) =>
@@ -160,8 +156,8 @@ integration('Isolated PostgreSQL booking and geographic integrity', () => {
   it('creates a single order for concurrent and repeated requests with the same Idempotency-Key', async () => {
     const handler = new CreateOrderHandler(
       db as any,
-      new ProviderService(db as any),
-      { notifyProviderNewOrder: jest.fn() } as any,
+      new BookingAvailabilityPolicy(new ProviderService(db as any)),
+      { enqueueOrder: jest.fn() } as any,
     );
     const key = randomUUID();
     const date = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
@@ -197,8 +193,8 @@ integration('Isolated PostgreSQL booking and geographic integrity', () => {
   it('replays only the same intent for a key: another address is a structured 409 and leaves one order', async () => {
     const handler = new CreateOrderHandler(
       db as any,
-      new ProviderService(db as any),
-      { notifyProviderNewOrder: jest.fn() } as any,
+      new BookingAvailabilityPolicy(new ProviderService(db as any)),
+      { enqueueOrder: jest.fn() } as any,
     );
     const addressB = await db.address.create({
       data: {
@@ -276,6 +272,65 @@ integration('Isolated PostgreSQL booking and geographic integrity', () => {
         where: { clientId, scheduledFor: new Date(`${date}T12:00:00.000Z`) },
       }),
     ).toBe(1); // nenhuma segunda reserva no horário
+  });
+
+  it('serializes concurrent dispute openings into one active case', async () => {
+    const order = await db.order.create({
+      data: {
+        clientId,
+        serviceId: serviceIds[0],
+        status: 'EM_ANDAMENTO',
+        finalPrice: 150,
+      },
+    });
+    const disputes = new OrderDisputesService(db as any);
+    const actor = { id: String(clientId), role: 'CLIENTE' as const };
+    const body = {
+      reason: 'Serviço incompleto',
+      description: 'O serviço contratado não foi concluído.',
+    };
+    const results = await Promise.all([
+      disputes.open(order.id, body, actor),
+      disputes.open(order.id, body, actor),
+    ]);
+    expect(results[0].id).toBe(results[1].id);
+    expect(await db.orderDispute.count({ where: { orderId: order.id } })).toBe(
+      1,
+    );
+  });
+
+  it('paginates real results deterministically without exposing provider internals', async () => {
+    await db.order.createMany({
+      data: Array.from({ length: 6 }, () => ({
+        clientId,
+        serviceId: serviceIds[0],
+        status: 'CONCLUIDO' as const,
+        requestedAt: new Date('2025-01-01'),
+      })),
+    });
+    await db.provider.update({
+      where: { id: providerId },
+      data: { pagarmeRecipientId: `internal-${providerId}` },
+    });
+    const handler = new ListClientOrdersHandler(
+      db as any,
+      { expiresAt: () => null } as any,
+    );
+    const first = await handler.execute({
+      clientId,
+      pagination: { page: 1, limit: 3 },
+    });
+    const second = await handler.execute({
+      clientId,
+      pagination: { page: 2, limit: 3 },
+    });
+    expect(first).toHaveLength(3);
+    expect(second).toHaveLength(3);
+    expect(
+      new Set([...first, ...second].map((order) => String(order.id))).size,
+    ).toBe(6);
+    expect(first[0].service.provider).not.toHaveProperty('pagarmeRecipientId');
+    expect(first[0].service.provider.user).not.toHaveProperty('passwordHash');
   });
 
   it('executes the parameterized coverage query across the actual radius boundary', async () => {

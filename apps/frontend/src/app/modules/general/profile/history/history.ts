@@ -1,8 +1,27 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  DestroyRef,
+  inject,
+  signal,
+} from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { catchError, EMPTY, map, type Observable, of, startWith, Subject, type Subscription, switchMap, tap, timer } from 'rxjs';
+import {
+  catchError,
+  EMPTY,
+  map,
+  type Observable,
+  of,
+  startWith,
+  Subject,
+  type Subscription,
+  switchMap,
+  tap,
+  timer,
+} from 'rxjs';
 
 import { normalizeNavigationRole } from '@shared/components/ui/header/navigation.constant';
 import { sessionUserId } from '@shared/guards/session-user/session-user.guard';
@@ -13,9 +32,18 @@ import { UserLoggedService } from '@shared/service/user-logged/user-logged.servi
 import { TgAlertComponent } from '@shared/design-system/feedback/tg-alert.component';
 import { TgButtonComponent } from '@shared/design-system/button/tg-button.component';
 import { TgEmptyStateComponent } from '@shared/design-system/empty-state/tg-empty-state.component';
-import { TgOrderListComponent, TgOrderRowComponent } from '@shared/design-system/order-row/tg-order-row.component';
-import type { TgOrderPerspective, TgOrderStatusAction } from '@shared/design-system/order-row/tg-order-status';
-import { TgLoadingComponent, TgLoadingSkeletonDirective } from '@shared/design-system/skeleton/tg-loading.component';
+import {
+  TgOrderListComponent,
+  TgOrderRowComponent,
+} from '@shared/design-system/order-row/tg-order-row.component';
+import type {
+  TgOrderPerspective,
+  TgOrderStatusAction,
+} from '@shared/design-system/order-row/tg-order-status';
+import {
+  TgLoadingComponent,
+  TgLoadingSkeletonDirective,
+} from '@shared/design-system/skeleton/tg-loading.component';
 import { TgSkeletonComponent } from '@shared/design-system/skeleton/tg-skeleton.component';
 import { TgTabComponent, TgTabsComponent } from '@shared/design-system/tabs/tg-tabs.component';
 import type { TgIconName } from '@taskgo/icons';
@@ -50,15 +78,31 @@ const EMPTY_COPY: Record<string, EmptyCopy> = {
     text: 'Quando você contratar um serviço, ele aparece aqui até ser concluído.',
     search: true,
   },
-  concluidos: { icon: 'check', title: 'Nenhum serviço concluído ainda', text: 'Os serviços que você confirmar como concluídos ficam aqui.' },
-  cancelados: { icon: 'x', title: 'Nenhum pedido cancelado', text: 'Pedidos cancelados ou recusados aparecem aqui.' },
+  concluidos: {
+    icon: 'check',
+    title: 'Nenhum serviço concluído ainda',
+    text: 'Os serviços que você confirmar como concluídos ficam aqui.',
+  },
+  cancelados: {
+    icon: 'x',
+    title: 'Nenhum pedido cancelado',
+    text: 'Pedidos cancelados ou recusados aparecem aqui.',
+  },
   solicitacoes: {
     icon: 'hourglass',
     title: 'Nenhuma solicitação agora',
     text: 'Quando um cliente pedir um serviço seu, ele aparece aqui para você responder.',
   },
-  agendados: { icon: 'calendar-blank', title: 'Nenhum atendimento agendado', text: 'Os pedidos que você aceitar ficam aqui até serem concluídos.' },
-  historico: { icon: 'receipt', title: 'Seu histórico está vazio', text: 'Atendimentos concluídos, cancelados e recusados ficam aqui.' },
+  agendados: {
+    icon: 'calendar-blank',
+    title: 'Nenhum atendimento agendado',
+    text: 'Os pedidos que você aceitar ficam aqui até serem concluídos.',
+  },
+  historico: {
+    icon: 'receipt',
+    title: 'Seu histórico está vazio',
+    text: 'Atendimentos concluídos, cancelados e recusados ficam aqui.',
+  },
 };
 
 /**
@@ -96,7 +140,9 @@ export class History {
   readonly empty = EMPTY_COPY;
 
   readonly perspective = computed<TgOrderPerspective>(() =>
-    normalizeNavigationRole(this.#session.user()?.user?.type) === RolesBack.PROVIDER ? 'provider' : 'customer',
+    normalizeNavigationRole(this.#session.user()?.user?.type) === RolesBack.PROVIDER
+      ? 'provider'
+      : 'customer',
   );
 
   /**
@@ -119,13 +165,31 @@ export class History {
   );
 
   readonly orders = signal<OrdersResponse>([]);
+  readonly page = signal(1);
+  readonly hasNextPage = computed(() => this.orders().length === 25);
+
+  changePage(delta: number): void {
+    if (
+      this.loading() ||
+      this.page() + delta < 1 ||
+      (delta > 0 && !this.hasNextPage()) ||
+      this.updating().size > 0
+    )
+      return;
+    this.page.update((page) => page + delta);
+    this.load();
+  }
+
   readonly loading = signal(true);
   readonly error = signal(false);
   readonly tabs = computed(() => orderTabs(this.orders(), this.perspective()));
 
   /** "Buscar serviço" no topo: só para o cliente, com a lista carregada e algum pedido (ou na falha). */
   readonly showSearch = computed(
-    () => this.perspective() === 'customer' && !this.loading() && (this.error() || this.orders().length > 0),
+    () =>
+      this.perspective() === 'customer' &&
+      !this.loading() &&
+      (this.error() || this.orders().length > 0),
   );
 
   /** Aba da URL; sem ela (ou com uma que não existe), as abas mostram a primeira. */
@@ -242,7 +306,9 @@ export class History {
       error: (error: unknown) => {
         this.#inFlight.delete(orderId);
         this.#mark(orderId, false);
-        this.actionError.set(apiMessage(error) ?? 'Não foi possível atualizar o atendimento. Tente de novo.');
+        this.actionError.set(
+          apiMessage(error) ?? 'Não foi possível atualizar o atendimento. Tente de novo.',
+        );
       },
     });
     // Uma resposta síncrona já terminou acima; só guarda a chamada que segue em curso.
@@ -250,7 +316,13 @@ export class History {
   }
 
   #fetch({ userId, perspective }: Identity): Observable<OrdersResponse> {
-    return perspective === 'provider' ? this.#order.getOrderByProvider(userId) : this.#order.getOrderByClient(userId);
+    return perspective === 'provider'
+      ? this.page() === 1
+        ? this.#order.getOrderByProvider(userId)
+        : this.#order.getOrderByProvider(userId, this.page())
+      : this.page() === 1
+        ? this.#order.getOrderByClient(userId)
+        : this.#order.getOrderByClient(userId, this.page());
   }
 
   #applyLoad(result: LoadResult): void {
@@ -324,6 +396,7 @@ export class History {
 
   /** Nova sessão: nada da anterior fica à vista nem em curso. */
   #resetSession(): void {
+    this.page.set(1);
     this.#cancelUpdates();
     this.updating.set(new Set());
     this.actionError.set('');

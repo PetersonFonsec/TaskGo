@@ -1,3 +1,4 @@
+import { rethrowSubcategoryConflict } from './subcategory-conflict';
 import { Injectable } from '@nestjs/common';
 
 import {
@@ -16,7 +17,7 @@ import { UpdateCategoryDto } from './dto/update-category.dto';
 
 @Injectable()
 export class CategoriesService extends PaginationService<Category> {
-  constructor(public prismaService: PrismaService) {
+  constructor(private readonly prismaService: PrismaService) {
     super(prismaService.category as unknown as PaginationDelegate<Category>, {
       defaultSortBy: 'id',
       allowedSortFields: ['id', 'name', 'slug', 'sortOrder', 'createdAt'],
@@ -35,16 +36,18 @@ export class CategoriesService extends PaginationService<Category> {
       const categoryId = created.id;
       if (!subcategories || !subcategories.length) return created;
 
-      await prisma.subcategory.createMany({
-        data: subcategories.map((subcategory) => ({
-          ...subcategory,
-          name: String(subcategory.name),
-          description: String(subcategory.description),
-          slug: String(subcategory.slug),
-          icon: String(subcategory.icon),
-          categoryId,
-        })),
-      });
+      await prisma.subcategory
+        .createMany({
+          data: subcategories.map((subcategory) => ({
+            ...subcategory,
+            name: String(subcategory.name),
+            description: String(subcategory.description),
+            slug: String(subcategory.slug),
+            icon: String(subcategory.icon),
+            categoryId,
+          })),
+        })
+        .catch(rethrowSubcategoryConflict);
       return created;
     });
   }

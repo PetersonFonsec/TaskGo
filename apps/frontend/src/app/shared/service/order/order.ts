@@ -24,12 +24,16 @@ export class Order {
   readonly #urlBase = environment.url + '/order';
   readonly #http = inject(HttpClient);
 
-  getOrderByClient(clientId: string) {
-    return this.#http.get<OrdersResponse>(`${this.#urlBase}/client/${clientId}`);
+  getOrderByClient(clientId: string, page = 1) {
+    return this.#http.get<OrdersResponse>(`${this.#urlBase}/client/${clientId}`, {
+      params: { page, limit: 25 },
+    });
   }
 
-  getOrderByProvider(providerId: string) {
-    return this.#http.get<OrdersResponse>(`${this.#urlBase}/provider/${providerId}`);
+  getOrderByProvider(providerId: string, page = 1) {
+    return this.#http.get<OrdersResponse>(`${this.#urlBase}/provider/${providerId}`, {
+      params: { page, limit: 25 },
+    });
   }
 
   getOrderSumary(orderId: string) {

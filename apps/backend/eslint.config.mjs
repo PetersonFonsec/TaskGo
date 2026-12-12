@@ -30,4 +30,31 @@ export default tseslint.config(
       ],
     },
   },
+  {
+    files: ['src/**/*.controller.ts'],
+    // The health probe is an infrastructure endpoint, not a business controller.
+    ignores: ['src/app.controller.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@prisma/client',
+              importNames: ['PrismaClient', 'Prisma'],
+              message:
+                'Controllers must delegate persistence to application services or handlers. Enum imports remain allowed.',
+            },
+          ],
+          patterns: [
+            {
+              group: ['**/prisma.service', '**/prisma.service.ts'],
+              message:
+                'Do not inject PrismaService into business controllers; delegate to a service or handler.',
+            },
+          ],
+        },
+      ],
+    },
+  },
 );

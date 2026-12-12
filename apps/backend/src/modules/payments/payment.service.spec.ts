@@ -3,8 +3,7 @@ import { PaymentService } from './payment.service';
 describe('PaymentService financial integrity', () => {
   let payment: any, charge: any, tx: any, gateway: any, service: PaymentService;
   let notifications: {
-    notifyClientPaymentConfirmed: jest.Mock;
-    notifyProviderBookingConfirmed: jest.Mock;
+    enqueueOrder: jest.Mock;
   };
   let db: any;
   beforeEach(() => {
@@ -53,18 +52,11 @@ describe('PaymentService financial integrity', () => {
       refundPayment: jest.fn(),
     };
     notifications = {
-      notifyClientPaymentConfirmed: jest.fn(),
-      notifyProviderBookingConfirmed: jest.fn(),
+      enqueueOrder: jest.fn(),
     };
     db = {
       $transaction: async (cb: any) => cb(tx),
-      order: {
-        findUnique: jest.fn().mockResolvedValue({
-          scheduledFor: new Date('2026-06-22T12:00:00.000Z'),
-          client: { email: 'cliente@proxi.test', name: 'Cliente' },
-          service: { title: 'Pintura' },
-        }),
-      },
+      payment: { findUniqueOrThrow: jest.fn(async () => ({ ...payment })) },
     };
     service = new PaymentService(
       gateway,
@@ -85,6 +77,17 @@ describe('PaymentService financial integrity', () => {
     await expect(service.reconcilePayment(1n)).rejects.toThrow('legado');
     expect(gateway.getCharge).not.toHaveBeenCalled();
   });
+  it('discards a stale observation when a refund wins the lock', async () => {
+    gateway.getCharge.mockImplementationOnce(async () => {
+      payment.status = 'REEMBOLSADO';
+      return charge;
+    });
+    await expect(service.reconcilePayment(1n)).resolves.toMatchObject({
+      status: 'REEMBOLSADO',
+    });
+    expect(gateway.getCharge).toHaveBeenCalledTimes(2);
+    expect(tx.payment.update).not.toHaveBeenCalled();
+  });
   it('does not regress a refund', async () => {
     payment.status = 'REEMBOLSADO';
     await service.reconcilePayment(1n);
@@ -100,36 +103,26 @@ describe('PaymentService financial integrity', () => {
   it('notifies the client once when reconciliation schedules a paid PIX', async () => {
     payment.status = 'PENDENTE';
     await service.reconcilePayment(1n);
-    await new Promise(setImmediate);
-    expect(notifications.notifyClientPaymentConfirmed).toHaveBeenCalledWith(
-      { email: 'cliente@proxi.test', name: 'Cliente' },
-      {
-        id: 2n,
-        serviceTitle: 'Pintura',
-        scheduledFor: new Date('2026-06-22T12:00:00.000Z'),
-      },
-    );
+
+    expect(notifications.enqueueOrder).toHaveBeenCalledWith(tx, 'paid', 2n);
     payment.status = 'PENDENTE';
     tx.order.updateMany.mockResolvedValue({ count: 0 });
     await service.reconcilePayment(1n);
-    await new Promise(setImmediate);
-    expect(notifications.notifyClientPaymentConfirmed).toHaveBeenCalledTimes(1);
+
+    expect(notifications.enqueueOrder).toHaveBeenCalledTimes(1);
   });
-  it('keeps the reconciliation result when the notification lookup fails', async () => {
+  it('rejects the transaction when the notification snapshot cannot be persisted', async () => {
     payment.status = 'PENDENTE';
-    db.order.findUnique.mockRejectedValue(new Error('db down'));
-    await expect(service.reconcilePayment(1n)).resolves.toEqual(
-      expect.objectContaining({ status: 'PAGO' }),
-    );
-    await new Promise(setImmediate);
-    expect(notifications.notifyClientPaymentConfirmed).not.toHaveBeenCalled();
+    notifications.enqueueOrder.mockRejectedValueOnce(new Error('db down'));
+    await expect(service.reconcilePayment(1n)).rejects.toThrow('db down');
+    expect(tx.orderTimeline.create).not.toHaveBeenCalled();
   });
   it('does not notify while the PIX is still pending', async () => {
     payment.status = 'PENDENTE';
     charge.status = 'pending';
     await service.reconcilePayment(1n);
-    await new Promise(setImmediate);
-    expect(notifications.notifyClientPaymentConfirmed).not.toHaveBeenCalled();
+
+    expect(notifications.enqueueOrder).not.toHaveBeenCalled();
   });
   it('keeps the refund claim on timeout and does not resubmit', async () => {
     gateway.refundPayment.mockRejectedValue(new Error('timeout'));
@@ -188,5 +181,55 @@ describe('PaymentService financial integrity', () => {
       'em análise',
     );
     expect(tx.paymentSettlement.upsert).not.toHaveBeenCalled();
+  });
+  it('confirms completion and queues settlement using the same transaction', async () => {
+    const paidAt = new Date('2026-01-01T10:00:00Z');
+    payment.paidAt = paidAt;
+    await service.confirmCompletion(tx, payment);
+    expect(tx.paymentSettlement.upsert).toHaveBeenCalledTimes(1);
+    expect(tx.payment.update).toHaveBeenCalledWith({
+      where: { id: payment.id },
+      data: { status: 'PAGO', capturedAt: paidAt, paidAt },
+      select: { status: true, paidAt: true },
+    });
+    expect(gateway.getCharge).not.toHaveBeenCalled();
+  });
+  it.each(['PENDENTE', 'REEMBOLSADO', 'CANCELADO'])(
+    'rejects completion for %s before financial writes',
+    async (status) => {
+      payment.status = status;
+      await expect(service.confirmCompletion(tx, payment)).rejects.toThrow(
+        'não permite conclusão',
+      );
+      expect(tx.paymentSettlement.upsert).not.toHaveBeenCalled();
+      expect(tx.payment.update).not.toHaveBeenCalled();
+    },
+  );
+  it('rejects completion for non-PIX payments', async () => {
+    payment.method = 'CARTAO';
+    await expect(service.confirmCompletion(tx, payment)).rejects.toThrow(
+      'apenas para PIX',
+    );
+    expect(tx.paymentSettlement.upsert).not.toHaveBeenCalled();
+    expect(tx.payment.update).not.toHaveBeenCalled();
+  });
+  it.each(['refundRequestedAt', 'settlementBlockedAt'])(
+    'rejects completion when %s is set',
+    async (field) => {
+      payment[field] = new Date();
+      await expect(service.confirmCompletion(tx, payment)).rejects.toThrow(
+        'em análise',
+      );
+      expect(tx.payment.update).not.toHaveBeenCalled();
+    },
+  );
+  it('propagates failure to the caller transaction before updating payment', async () => {
+    tx.paymentSettlement.upsert.mockRejectedValue(
+      new Error('outbox unavailable'),
+    );
+    await expect(service.confirmCompletion(tx, payment)).rejects.toThrow(
+      'outbox unavailable',
+    );
+    expect(tx.payment.update).not.toHaveBeenCalled();
   });
 });

@@ -2,29 +2,15 @@ import { OrderExpiredEvent } from './order-expired.event';
 import { OrderExpiredHandler } from './order-expired.handler';
 
 describe('OrderExpiredHandler', () => {
-  const client = { email: 'cliente@proxi.test', name: 'Cliente' };
-  const provider = { email: 'prestador@proxi.test', name: 'Prestador' };
-  let db: any;
-  let notifications: { notifyOrderExpired: jest.Mock };
-  let handler: OrderExpiredHandler;
-
+  const tx = {} as any;
+  const outbox = { enqueueOrder: jest.fn() };
+  const handler = new OrderExpiredHandler(outbox as any);
   beforeEach(() => {
-    db = {
-      order: {
-        findUnique: jest.fn().mockResolvedValue({
-          id: 1n,
-          scheduledFor: null,
-          client,
-          service: { title: 'Pintura', provider: { user: provider } },
-        }),
-      },
-    };
-    notifications = { notifyOrderExpired: jest.fn() };
-    handler = new OrderExpiredHandler(db, notifications as any);
+    outbox.enqueueOrder.mockReset();
   });
-
   it('notifies both parts when the provider did not answer', async () => {
     await handler.handle(
+      tx,
       new OrderExpiredEvent(
         1n,
         'AGUARDANDO_APROVACAO',
@@ -33,16 +19,16 @@ describe('OrderExpiredHandler', () => {
       ),
     );
 
-    expect(notifications.notifyOrderExpired).toHaveBeenCalledWith(
-      client,
-      provider,
-      { id: 1n, serviceTitle: 'Pintura', scheduledFor: null },
-      'PROVIDER',
+    expect(outbox.enqueueOrder).toHaveBeenCalledWith(
+      tx,
+      { kind: 'expired', waitingFor: 'PROVIDER' },
+      1n,
     );
   });
 
   it('marks payment timeouts as waiting for payment', async () => {
     await handler.handle(
+      tx,
       new OrderExpiredEvent(
         1n,
         'AGUARDANDO_PAGAMENTO',
@@ -51,14 +37,19 @@ describe('OrderExpiredHandler', () => {
       ),
     );
 
-    expect(notifications.notifyOrderExpired.mock.calls[0][3]).toBe('PAYMENT');
+    expect(outbox.enqueueOrder).toHaveBeenCalledWith(
+      tx,
+      { kind: 'expired', waitingFor: 'PAYMENT' },
+      1n,
+    );
   });
 
-  it('does not throw when loading the order fails', async () => {
-    db.order.findUnique.mockRejectedValue(new Error('db down'));
+  it('propagates snapshot failures for rollback', async () => {
+    outbox.enqueueOrder.mockRejectedValue(new Error('db down'));
 
     await expect(
       handler.handle(
+        tx,
         new OrderExpiredEvent(
           1n,
           'AGUARDANDO_APROVACAO',
@@ -66,7 +57,6 @@ describe('OrderExpiredHandler', () => {
           new Date(),
         ),
       ),
-    ).resolves.toBeUndefined();
-    expect(notifications.notifyOrderExpired).not.toHaveBeenCalled();
+    ).rejects.toThrow('db down');
   });
 });

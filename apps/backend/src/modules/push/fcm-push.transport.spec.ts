@@ -73,7 +73,7 @@ describe('FcmPushTransport', () => {
 
     await expect(
       transport.send(['ok'], { title: 't', body: 'b' }),
-    ).resolves.toEqual({ invalidTokens: [] });
+    ).resolves.toEqual({ invalidTokens: [], failedTokens: ['ok'] });
   });
 
   describe('classificação dos erros do FCM', () => {

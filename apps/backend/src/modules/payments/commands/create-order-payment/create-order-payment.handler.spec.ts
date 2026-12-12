@@ -9,8 +9,7 @@ describe('CreateOrderPaymentHandler with durable creation claim', () => {
     gateway: any,
     handler: CreateOrderPaymentHandler,
     notifications: {
-      notifyClientPaymentConfirmed: jest.Mock;
-      notifyProviderBookingConfirmed: jest.Mock;
+      enqueueOrder: jest.Mock;
     },
     attempt: any;
   beforeEach(() => {
@@ -21,6 +20,7 @@ describe('CreateOrderPaymentHandler with durable creation claim', () => {
       finalPrice: 120,
       scheduledFor: new Date('2026-06-22T12:00:00.000Z'),
       client: {
+        id: 9007199254740993n,
         name: 'Cliente',
         email: 'test@example.com',
         cpf: '12345678901',
@@ -86,8 +86,7 @@ describe('CreateOrderPaymentHandler with durable creation claim', () => {
       findPixPayment: jest.fn().mockResolvedValue(null),
     };
     notifications = {
-      notifyClientPaymentConfirmed: jest.fn(),
-      notifyProviderBookingConfirmed: jest.fn(),
+      enqueueOrder: jest.fn(),
     };
     handler = new CreateOrderPaymentHandler(
       prisma,
@@ -99,6 +98,20 @@ describe('CreateOrderPaymentHandler with durable creation claim', () => {
   });
   const command = () =>
     ({ orderId: 10n, clientId: 2n, payload: { method: 'PIX' } }) as any;
+  it('persists only gateway customer fields without serializing the internal bigint identity', async () => {
+    await handler.execute(command());
+    const expectedCustomer = {
+      name: 'Cliente',
+      email: 'test@example.com',
+      cpf: '12345678901',
+    };
+    expect(attempt.request.customer).toEqual(expectedCustomer);
+    expect(attempt.request.orderId).toBe('10');
+    expect(gateway.createPixPayment).toHaveBeenCalledWith(
+      expect.objectContaining({ customer: expectedCustomer, orderId: 10n }),
+    );
+    expect(order.client.id).toBe(9007199254740993n);
+  });
   it('persists allocation, destination and strategy and does not schedule pending PIX', async () => {
     const result = await handler.execute(command());
     expect(result.status).toBe('PENDENTE');
@@ -113,7 +126,7 @@ describe('CreateOrderPaymentHandler with durable creation claim', () => {
     expect(
       prisma.paymentAttempt.updateMany.mock.invocationCallOrder[0],
     ).toBeLessThan(gateway.createPixPayment.mock.invocationCallOrder[0]);
-    expect(notifications.notifyClientPaymentConfirmed).not.toHaveBeenCalled();
+    expect(notifications.enqueueOrder).not.toHaveBeenCalled();
   });
   it('notifies the client when the PIX is paid immediately and the order is scheduled', async () => {
     tx.order.updateMany.mockResolvedValue({ count: 1 });
@@ -125,14 +138,7 @@ describe('CreateOrderPaymentHandler with durable creation claim', () => {
       raw: {},
     });
     await handler.execute(command());
-    expect(notifications.notifyClientPaymentConfirmed).toHaveBeenCalledWith(
-      expect.objectContaining({ email: 'test@example.com', name: 'Cliente' }),
-      {
-        id: 10n,
-        serviceTitle: 'Pintura',
-        scheduledFor: new Date('2026-06-22T12:00:00.000Z'),
-      },
-    );
+    expect(notifications.enqueueOrder).toHaveBeenCalledWith(tx, 'paid', 10n);
   });
   it('recovers timeout by lookup only, retaining the original amount and destination', async () => {
     gateway.createPixPayment.mockRejectedValueOnce(new Error('timeout'));

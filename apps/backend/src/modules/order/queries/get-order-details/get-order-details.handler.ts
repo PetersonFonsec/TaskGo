@@ -1,3 +1,5 @@
+import { confirmationEligibility } from '../../policies/confirmation-eligibility.policy';
+import { participantWhere } from '../../policies/order-access.policy';
 import { NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { IQueryHandler, QueryHandler } from '@nestjs/cqrs';
@@ -50,9 +52,9 @@ export class GetOrderDetailsHandler
     private readonly configService: ConfigService,
   ) {}
 
-  async execute({ id, viewer }: GetOrderDetailsQuery) {
-    const order = await this.prisma.order.findUnique({
-      where: { id },
+  async execute({ id, actor }: GetOrderDetailsQuery) {
+    const order = await this.prisma.order.findFirst({
+      where: participantWhere(id, actor),
       select: {
         id: true,
         status: true,
@@ -128,8 +130,7 @@ export class GetOrderDetailsHandler
       },
     });
 
-    if (!order)
-      throw new NotFoundException(`Pedido ${id.toString()} não encontrado`);
+    if (!order) throw new NotFoundException('Pedido não encontrado');
 
     const openDispute = await this.prisma.orderDispute.findFirst({
       where: { orderId: id, status: { in: ['OPEN', 'UNDER_REVIEW'] } },
@@ -146,7 +147,7 @@ export class GetOrderDetailsHandler
     const acceptedAt =
       order.orderTimeline.findLast(({ event }) => event === 'ACCEPTED')
         ?.createdAt ?? null;
-    const isProvider = viewer === 'PRESTADOR';
+    const isProvider = actor.role === 'PRESTADOR';
     const {
       lat = null,
       lng = null,
@@ -215,38 +216,10 @@ export class GetOrderDetailsHandler
               order.finalPrice === null ? null : Number(order.finalPrice),
           }
         : null,
-      confirmationEligibility: {
-        hasOpenDispute: Boolean(openDispute),
-        canConfirm:
-          order.status === OrderStatus.AGUARDANDO_CONFIRMACAO_CLIENTE &&
-          order.providerFinishedAt !== null &&
-          order.finalPrice !== null &&
-          order.payment?.method === 'PIX' &&
-          ['PAGO', 'CAPTURED', 'RELEASED'].includes(order.payment.status) &&
-          !openDispute &&
-          Math.round(Number(order.finalPrice) * 100) ===
-            Math.round(Number(order.payment.amount) * 100),
-        reason: openDispute
-          ? 'Há um problema em análise para este pedido.'
-          : order.status !== OrderStatus.AGUARDANDO_CONFIRMACAO_CLIENTE
-            ? 'Este pedido ainda não está aguardando confirmação.'
-            : !order.providerFinishedAt
-              ? 'O prestador ainda não informou a conclusão do serviço.'
-              : !order.payment
-                ? 'O pagamento deste pedido não foi encontrado.'
-                : order.payment.method !== 'PIX'
-                  ? 'A confirmação está disponível apenas para pagamentos via Pix neste MVP.'
-                  : !['PAGO', 'CAPTURED', 'RELEASED'].includes(
-                        order.payment.status,
-                      )
-                    ? 'O pagamento ainda não foi confirmado.'
-                    : order.finalPrice === null
-                      ? 'O pedido não possui um valor final.'
-                      : Math.round(Number(order.finalPrice) * 100) !==
-                          Math.round(Number(order.payment.amount) * 100)
-                        ? 'O valor final diverge do valor pago.'
-                        : null,
-      },
+      confirmationEligibility: confirmationEligibility(
+        order,
+        Boolean(openDispute),
+      ),
       review: order.review
         ? { ...order.review, id: order.review.id.toString() }
         : null,

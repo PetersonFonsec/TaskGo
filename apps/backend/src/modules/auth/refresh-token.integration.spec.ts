@@ -1,3 +1,4 @@
+import { integrationDatabase } from '../../../test/integration-database';
 import { UnauthorizedException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
@@ -10,7 +11,7 @@ import {
   RefreshTokenService,
 } from './refresh-token.service';
 
-const databaseUrl = process.env.PROXI_TEST_DATABASE_URL;
+const databaseUrl = integrationDatabase('PROXI_TEST_DATABASE_URL');
 const integration = databaseUrl ? describe : describe.skip;
 
 /**
@@ -59,14 +60,6 @@ integration('Refresh tokens e aparelhos no PostgreSQL', () => {
   };
 
   beforeAll(async () => {
-    const url = new URL(databaseUrl!);
-    if (
-      !['127.0.0.1', 'localhost'].includes(url.hostname) ||
-      !['/proxi_verify', '/taskgo_abacatepay_verify'].includes(url.pathname)
-    )
-      throw new Error(
-        'Integration tests require the explicit isolated proxi_verify database',
-      );
     db = connect();
     instanceA = serviceOn(db);
     instanceB = serviceOn(connect());

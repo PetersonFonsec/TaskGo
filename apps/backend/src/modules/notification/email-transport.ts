@@ -22,5 +22,8 @@ export interface EmailMessage {
 export abstract class EmailTransport {
   /** Falso quando os e-mails só vão para o log (nenhum provedor configurado). */
   abstract readonly configured: boolean;
+  readonly provider?: 'resend' | 'smtp';
+  /** Uma única tentativa externa. O worker persiste a política de repetição. */
+  sendOutbox?(message: EmailMessage): Promise<void>;
   abstract send(message: EmailMessage): Promise<void>;
 }

@@ -611,6 +611,8 @@ model Category {
   @@map("categories")
 }
 
+// Expression unique index is managed by migration 20261125100000_subcategory_normalized_name_unique:
+// categoryId + lower(btrim(name)); Prisma cannot represent expression indexes.
 model Subcategory {
   id          BigInt   @id @default(autoincrement())
   categoryId  BigInt
@@ -732,6 +734,7 @@ model DeviceToken {
 
 /// Notificações persistentes exibidas na área logada.
 model UserNotification {
+  eventKey String? @unique(map: "notificacoes_event_key_unique") @map("event_key")
   id        BigInt    @id @default(autoincrement())
   userId    BigInt    @map("usuario_id")
   orderId   BigInt?   @map("pedido_id")
@@ -764,4 +767,24 @@ model RefreshToken {
   @@index([userId])
   @@index([familyId])
   @@map("refresh_tokens")
+}
+
+// Claim/retry SQL preserves the partial pending index defined in the migration.
+model NotificationOutbox {
+  id String @id
+  channel String
+  payload Json
+  attempts Int @default(0)
+  availableAt DateTime @default(now()) @db.Timestamptz(6) @map("available_at")
+  leaseUntil DateTime? @db.Timestamptz(6) @map("lease_until")
+  leaseToken String? @map("lease_token")
+  deliveredAt DateTime? @db.Timestamptz(6) @map("delivered_at")
+  createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  pushPendingDevices Json? @map("push_pending_devices")
+  emailFirstAttemptAt DateTime? @db.Timestamptz(6) @map("email_first_attempt_at")
+  emailTransport String? @map("email_transport")
+  emailLastError String? @map("email_last_error")
+  emailAmbiguousAt DateTime? @db.Timestamptz(6) @map("email_ambiguous_at")
+  emailReviewAt DateTime? @db.Timestamptz(6) @map("email_review_at")
+  @@map("notification_outbox")
 }

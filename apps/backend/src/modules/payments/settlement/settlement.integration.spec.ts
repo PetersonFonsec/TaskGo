@@ -1,3 +1,4 @@
+import { integrationDatabase } from '../../../../test/integration-database';
 import { PrismaClient } from '@prisma/client';
 import { SettlementService } from './settlement.service';
 import { PaymentService } from '../payment.service';
@@ -5,7 +6,7 @@ import { CreateOrderPaymentHandler } from '../commands/create-order-payment/crea
 import { SettlementStrategies } from './settlement-strategies';
 import { PixTransferStrategy } from './pix-transfer.strategy';
 
-const databaseUrl = process.env.PAYMENT_TEST_DATABASE_URL;
+const databaseUrl = integrationDatabase('PAYMENT_TEST_DATABASE_URL');
 const describeDatabase = databaseUrl ? describe : describe.skip;
 describeDatabase('AbacatePay concurrency with PostgreSQL', () => {
   let db: PrismaClient,
@@ -25,11 +26,6 @@ describeDatabase('AbacatePay concurrency with PostgreSQL', () => {
   };
   let strategies: SettlementStrategies;
   beforeAll(async () => {
-    if (
-      !databaseUrl ||
-      new URL(databaseUrl).pathname !== '/taskgo_abacatepay_verify'
-    )
-      throw new Error('Use only the isolated verification database');
     db = new PrismaClient({ datasources: { db: { url: databaseUrl } } });
     await db.$connect();
     strategies = new SettlementStrategies(new PixTransferStrategy(gateway));
@@ -106,8 +102,7 @@ describeDatabase('AbacatePay concurrency with PostgreSQL', () => {
     providerId = provider.id;
     serviceId = service.id;
     const payments = new PaymentService(gateway, db as any, strategies, {
-      notifyClientPaymentConfirmed: jest.fn(),
-      notifyProviderBookingConfirmed: jest.fn(),
+      enqueueOrder: jest.fn(),
     } as any);
     await db.$transaction((tx) => payments.enqueueSettlement(tx, payment));
   });
@@ -182,8 +177,7 @@ describeDatabase('AbacatePay concurrency with PostgreSQL', () => {
       where: { id: paymentId },
     });
     const payments = new PaymentService(gateway, db as any, strategies, {
-      notifyClientPaymentConfirmed: jest.fn(),
-      notifyProviderBookingConfirmed: jest.fn(),
+      enqueueOrder: jest.fn(),
     } as any);
     await expect(
       db.$transaction(async (tx) => {
@@ -223,15 +217,19 @@ describeDatabase('AbacatePay concurrency with PostgreSQL', () => {
       { getOrThrow: () => 0.12 } as any,
       strategies,
       {
-        notifyClientPaymentConfirmed: jest.fn(),
-        notifyProviderBookingConfirmed: jest.fn(),
+        enqueueOrder: jest.fn(),
       } as any,
     );
     const results = await Promise.allSettled([
       handler.execute({ orderId, clientId, payload: { method: 'PIX' } as any }),
       handler.execute({ orderId, clientId, payload: { method: 'PIX' } as any }),
     ]);
-    expect(results.some((result) => result.status === 'fulfilled')).toBe(true);
+    if (results.every((result) => result.status === 'rejected')) {
+      throw new AggregateError(
+        results.map((result) => result.reason),
+        `Both checkout requests failed: ${results.map((result) => String(result.reason)).join('; ')}`,
+      );
+    }
     expect(gateway.createPixPayment).toHaveBeenCalledTimes(1);
     expect(
       (await db.payment.findUniqueOrThrow({ where: { id: paymentId } })).status,

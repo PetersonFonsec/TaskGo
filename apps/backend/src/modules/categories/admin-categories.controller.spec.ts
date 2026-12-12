@@ -1,10 +1,12 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
+import { AdminCategoriesController } from './admin-categories.controller';
+import { CategoriesService } from './categories.service';
+import { AdminCategoriesService } from './admin-categories.service';
+import { PrismaService } from '../../prisma/prisma.service';
 import {
-  AdminCategoriesController,
   AdminCreateCategoryDto,
   AdminUpdateCategoryDto,
-} from './admin-categories.controller';
-import { CategoriesService } from './categories.service';
+} from './dto/admin-category.dto';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 
@@ -17,14 +19,16 @@ describe('AdminCategoriesController', () => {
   };
   const listPaginated = jest.fn();
   const subcategory = { groupBy: jest.fn() };
-  const controller = new AdminCategoriesController({
-    prismaService: {
-      category,
-      subcategory,
-      service: { findFirst: jest.fn().mockResolvedValue(null) },
-    },
-    listPaginated,
-  } as unknown as CategoriesService);
+  const controller = new AdminCategoriesController(
+    new AdminCategoriesService(
+      {
+        category,
+        subcategory,
+        service: { findFirst: jest.fn().mockResolvedValue(null) },
+      } as unknown as PrismaService,
+      { listPaginated } as unknown as CategoriesService,
+    ),
+  );
   beforeEach(() => {
     jest.clearAllMocks();
     category.delete.mockReset();

@@ -21,7 +21,7 @@ export interface OrderNotification {
   scheduledFor?: Date | null;
 }
 
-const DEFAULT_FRONTEND_URL = 'http://localhost:4200';
+import { resolveNotificationFrontendUrl } from './notification-url';
 
 @Injectable()
 export class NotificationService {
@@ -34,7 +34,7 @@ export class NotificationService {
     @Optional() private readonly push?: PushService,
     @Optional() private readonly inApp?: InAppNotificationService,
   ) {
-    this.frontendUrl = this.resolveFrontendUrl(config);
+    this.frontendUrl = resolveNotificationFrontendUrl(config);
   }
 
   /** Falhas propagam: use quando o chamador precisa saber se a entrega ocorreu. */
@@ -109,12 +109,17 @@ export class NotificationService {
     );
   }
 
-  async notifyProviderOrderConfirmed(
-    provider: Recipient,
-    orderId: bigint,
-  ): Promise<void> {
-    await this.sendSafely(() =>
-      this.compose(
+  async notifyProviderOrderConfirmed(provider: Recipient, orderId: bigint) {
+    await this.deliverBundle(
+      provider,
+      { id: orderId },
+      this.buildProviderOrderConfirmed(provider, orderId),
+    );
+  }
+
+  buildProviderOrderConfirmed(provider: Recipient, orderId: bigint) {
+    return {
+      email: this.compose(
         provider.email,
         'completion-confirmed',
         {
@@ -130,57 +135,22 @@ export class NotificationService {
         },
         `completion-confirmed/${orderId.toString()}`,
       ),
-    );
-    await this.pushTo(provider, () => ({
-      title: 'Serviço confirmado',
-      body: `O cliente confirmou a conclusão do pedido #${orderId.toString()}.`,
-      data: this.orderData('COMPLETION_CONFIRMED', orderId),
-    }));
-    await this.notifyInApp(
-      provider,
-      'Serviço confirmado',
-      `O cliente confirmou a conclusão do pedido #${orderId.toString()}.`,
-      'COMPLETION_CONFIRMED',
-      orderId,
-    );
+      push: {
+        title: 'Serviço confirmado',
+        body: `O cliente confirmou a conclusão do pedido #${orderId.toString()}.`,
+        data: this.orderData('COMPLETION_CONFIRMED', orderId),
+      },
+    };
   }
 
   async notifyProviderNewOrder(
     provider: Recipient,
     order: OrderNotification,
   ): Promise<void> {
-    await this.sendSafely(() =>
-      this.compose(
-        provider.email,
-        'order-requested',
-        {
-          subject: 'Nova solicitação de serviço',
-          preheader: `"${order.serviceTitle}"${this.describeSchedule(order)}. Aceite ou recuse.`,
-          greeting: `Olá, ${provider.name}.`,
-          paragraphs: [
-            `Você recebeu a solicitação #${order.id.toString()} para "${order.serviceTitle}"` +
-              `${this.describeSchedule(order)}.`,
-            'Responda o quanto antes: sem resposta, a solicitação expira e o horário volta para a sua agenda.',
-          ],
-          cta: {
-            label: 'Aceitar ou recusar',
-            url: this.link(`/provider/${order.id.toString()}/aprovacao`),
-          },
-        },
-        `order-requested/${order.id.toString()}`,
-      ),
-    );
-    await this.pushTo(provider, () => ({
-      title: 'Nova solicitação',
-      body: `"${order.serviceTitle}"${this.describeSchedule(order)}. Aceite ou recuse.`,
-      data: this.orderData('ORDER_REQUESTED', order.id),
-    }));
-    await this.notifyInApp(
+    await this.deliverBundle(
       provider,
-      'Nova solicitação',
-      `Você recebeu uma solicitação para "${order.serviceTitle}"${this.describeSchedule(order)}.`,
-      'ORDER_REQUESTED',
-      order.id,
+      order,
+      this.buildOrderNotification('requested', provider, order),
     );
   }
 
@@ -189,81 +159,87 @@ export class NotificationService {
     provider: Recipient,
     order: OrderNotification,
     waitingFor: 'PROVIDER' | 'PAYMENT',
-  ): Promise<void> {
+  ) {
+    const bundles = this.buildOrderExpired(client, provider, order, waitingFor);
+    await this.deliverBundle(client, order, bundles.client);
+    await this.deliverBundle(provider, order, bundles.provider);
+  }
+
+  buildOrderExpired(
+    client: Recipient,
+    provider: Recipient,
+    order: OrderNotification,
+    waitingFor: 'PROVIDER' | 'PAYMENT',
+  ) {
     const id = order.id.toString();
     const clientReason =
       waitingFor === 'PROVIDER'
         ? 'o prestador não respondeu a tempo'
         : 'o pagamento não foi concluído a tempo';
-    await this.sendSafely(() =>
-      this.compose(
-        client.email,
-        'order-expired',
-        {
-          subject: 'Seu pedido expirou',
-          greeting: `Olá, ${client.name}.`,
-          paragraphs: [
-            `O pedido #${id} para "${order.serviceTitle}" expirou porque ${clientReason}. ` +
-              'O horário foi liberado e nenhum valor foi cobrado.',
-          ],
-          cta: {
-            label: 'Encontrar outro profissional',
-            url: this.link('/customer/search'),
+    return {
+      client: {
+        email: this.compose(
+          client.email,
+          'order-expired',
+          {
+            subject: 'Seu pedido expirou',
+            greeting: `Olá, ${client.name}.`,
+            paragraphs: [
+              `O pedido #${id} para "${order.serviceTitle}" expirou porque ${clientReason}. ` +
+                'O horário foi liberado e nenhum valor foi cobrado.',
+            ],
+            cta: {
+              label: 'Encontrar outro profissional',
+              url: this.link('/customer/search'),
+            },
           },
+          `order-expired/client/${id}`,
+        ),
+        push: {
+          title: 'Seu pedido expirou',
+          body: `O pedido de "${order.serviceTitle}" expirou porque ${clientReason}. Nenhum valor foi cobrado.`,
+          data: this.orderData('ORDER_EXPIRED', order.id),
         },
-        `order-expired/client/${id}`,
-      ),
-    );
-    await this.sendSafely(() =>
-      this.compose(
-        provider.email,
-        'order-expired',
-        {
-          subject: 'Uma solicitação expirou',
-          greeting: `Olá, ${provider.name}.`,
-          paragraphs: [
-            `A solicitação #${id} para "${order.serviceTitle}" expirou` +
-              (waitingFor === 'PROVIDER'
-                ? ' sem resposta e o horário voltou para a sua agenda.'
-                : ' porque o cliente não concluiu o pagamento. O horário voltou para a sua agenda.'),
-          ],
-          cta: { label: 'Ver meus pedidos', url: this.link('/provider') },
+        inAppBody: `O pedido para "${order.serviceTitle}" expirou porque ${clientReason}. Nenhum valor foi cobrado.`,
+      },
+      provider: {
+        email: this.compose(
+          provider.email,
+          'order-expired',
+          {
+            subject: 'Uma solicitação expirou',
+            greeting: `Olá, ${provider.name}.`,
+            paragraphs: [
+              `A solicitação #${id} para "${order.serviceTitle}" expirou` +
+                (waitingFor === 'PROVIDER'
+                  ? ' sem resposta e o horário voltou para a sua agenda.'
+                  : ' porque o cliente não concluiu o pagamento. O horário voltou para a sua agenda.'),
+            ],
+            cta: { label: 'Ver meus pedidos', url: this.link('/provider') },
+          },
+          `order-expired/provider/${id}`,
+        ),
+        push: {
+          title: 'Solicitação expirada',
+          body: `A solicitação #${id} expirou e o horário voltou para a sua agenda.`,
+          data: this.orderData('ORDER_EXPIRED', order.id),
         },
-        `order-expired/provider/${id}`,
-      ),
-    );
-    await this.pushTo(client, () => ({
-      title: 'Seu pedido expirou',
-      body: `O pedido de "${order.serviceTitle}" expirou porque ${clientReason}. Nenhum valor foi cobrado.`,
-      data: this.orderData('ORDER_EXPIRED', order.id),
-    }));
-    await this.pushTo(provider, () => ({
-      title: 'Solicitação expirada',
-      body: `A solicitação #${id} expirou e o horário voltou para a sua agenda.`,
-      data: this.orderData('ORDER_EXPIRED', order.id),
-    }));
-    await this.notifyInApp(
+        inAppBody: `A solicitação #${id} para "${order.serviceTitle}" expirou e o horário voltou para a sua agenda.`,
+      },
+    };
+  }
+
+  async notifyClientOrderAccepted(client: Recipient, order: OrderNotification) {
+    await this.deliverBundle(
       client,
-      'Seu pedido expirou',
-      `O pedido para "${order.serviceTitle}" expirou porque ${clientReason}. Nenhum valor foi cobrado.`,
-      'ORDER_EXPIRED',
-      order.id,
-    );
-    await this.notifyInApp(
-      provider,
-      'Solicitação expirada',
-      `A solicitação #${id} para "${order.serviceTitle}" expirou e o horário voltou para a sua agenda.`,
-      'ORDER_EXPIRED',
-      order.id,
+      order,
+      this.buildClientOrderAccepted(client, order),
     );
   }
 
-  async notifyClientOrderAccepted(
-    client: Recipient,
-    order: OrderNotification,
-  ): Promise<void> {
-    await this.sendSafely(() =>
-      this.compose(
+  buildClientOrderAccepted(client: Recipient, order: OrderNotification) {
+    return {
+      email: this.compose(
         client.email,
         'order-accepted',
         {
@@ -282,29 +258,34 @@ export class NotificationService {
         },
         `order-accepted/${order.id.toString()}`,
       ),
-    );
-    await this.pushTo(client, () => ({
-      title: 'Pedido aceito',
-      body: `O prestador aceitou "${order.serviceTitle}". Pague o PIX para garantir o horário.`,
-      data: this.orderData('ORDER_ACCEPTED', order.id),
-    }));
-    await this.notifyInApp(
-      client,
-      'Pedido aceito',
-      `O prestador aceitou "${order.serviceTitle}". Pague o PIX para garantir o horário.`,
-      'ORDER_ACCEPTED',
-      order.id,
-    );
+      push: {
+        title: 'Pedido aceito',
+        body: `O prestador aceitou "${order.serviceTitle}". Pague o PIX para garantir o horário.`,
+        data: this.orderData('ORDER_ACCEPTED', order.id),
+      },
+    };
   }
 
   async notifyClientOrderCanceledByProvider(
     client: Recipient,
     order: OrderNotification,
     outcome: { refused: boolean; refunded: boolean },
-  ): Promise<void> {
+  ) {
+    await this.deliverBundle(
+      client,
+      order,
+      this.buildClientOrderCanceledByProvider(client, order, outcome),
+    );
+  }
+
+  buildClientOrderCanceledByProvider(
+    client: Recipient,
+    order: OrderNotification,
+    outcome: { refused: boolean; refunded: boolean },
+  ) {
     const action = outcome.refused ? 'recusou' : 'cancelou';
-    await this.sendSafely(() =>
-      this.compose(
+    return {
+      email: this.compose(
         client.email,
         outcome.refused ? 'order-refused' : 'order-canceled',
         {
@@ -325,32 +306,33 @@ export class NotificationService {
         },
         `order-canceled/${order.id.toString()}`,
       ),
-    );
-    await this.pushTo(client, () => ({
-      title: outcome.refused ? 'Pedido recusado' : 'Pedido cancelado',
-      body:
-        `O prestador ${action} "${order.serviceTitle}".` +
-        (outcome.refunded ? ' O valor pago será estornado.' : ''),
-      data: this.orderData(
-        outcome.refused ? 'ORDER_REFUSED' : 'ORDER_CANCELED',
-        order.id,
-      ),
-    }));
-    await this.notifyInApp(
-      client,
-      outcome.refused ? 'Pedido recusado' : 'Pedido cancelado',
-      `O prestador ${action} "${order.serviceTitle}".${outcome.refunded ? ' O valor pago será estornado.' : ''}`,
-      outcome.refused ? 'ORDER_REFUSED' : 'ORDER_CANCELED',
-      order.id,
-    );
+      push: {
+        title: outcome.refused ? 'Pedido recusado' : 'Pedido cancelado',
+        body:
+          `O prestador ${action} "${order.serviceTitle}".` +
+          (outcome.refunded ? ' O valor pago será estornado.' : ''),
+        data: this.orderData(
+          outcome.refused ? 'ORDER_REFUSED' : 'ORDER_CANCELED',
+          order.id,
+        ),
+      },
+    };
   }
 
   async notifyClientPaymentConfirmed(
     client: Recipient,
     order: OrderNotification,
-  ): Promise<void> {
-    await this.sendSafely(() =>
-      this.compose(
+  ) {
+    await this.deliverBundle(
+      client,
+      order,
+      this.buildClientPaymentConfirmed(client, order),
+    );
+  }
+
+  buildClientPaymentConfirmed(client: Recipient, order: OrderNotification) {
+    return {
+      email: this.compose(
         client.email,
         'payment-confirmed',
         {
@@ -369,30 +351,31 @@ export class NotificationService {
         },
         `payment-confirmed/client/${order.id.toString()}`,
       ),
-    );
-    await this.pushTo(client, () => ({
-      title: 'Pagamento confirmado',
-      body: `"${order.serviceTitle}" está agendado${this.describeSchedule(order, 'para')}.`,
-      data: this.orderData('PAYMENT_CONFIRMED', order.id),
-    }));
-    await this.notifyInApp(
-      client,
-      'Pagamento confirmado',
-      `"${order.serviceTitle}" está agendado${this.describeSchedule(order, 'para')}.`,
-      'PAYMENT_CONFIRMED',
-      order.id,
-    );
+      push: {
+        title: 'Pagamento confirmado',
+        body: `"${order.serviceTitle}" está agendado${this.describeSchedule(order, 'para')}.`,
+        data: this.orderData('PAYMENT_CONFIRMED', order.id),
+      },
+    };
   }
 
   /** Pagamento aprovado: o horário está garantido também para o prestador. */
   async notifyProviderBookingConfirmed(
     provider: Recipient,
     order: OrderNotification,
-  ): Promise<void> {
+  ) {
+    await this.deliverBundle(
+      provider,
+      order,
+      this.buildProviderBookingConfirmed(provider, order),
+    );
+  }
+
+  buildProviderBookingConfirmed(provider: Recipient, order: OrderNotification) {
     const id = order.id.toString();
     const body = `O cliente pagou "${order.serviceTitle}". O agendamento está confirmado${this.describeSchedule(order, 'para')}.`;
-    await this.sendSafely(() =>
-      this.compose(
+    return {
+      email: this.compose(
         provider.email,
         'booking-confirmed',
         {
@@ -408,63 +391,43 @@ export class NotificationService {
         },
         `payment-confirmed/provider/${id}`,
       ),
-    );
-    await this.pushTo(provider, () => ({
-      title: 'Agendamento confirmado',
-      body,
-      data: this.orderData('BOOKING_CONFIRMED', order.id),
-    }));
-    await this.notifyInApp(
-      provider,
-      'Agendamento confirmado',
-      body,
-      'BOOKING_CONFIRMED',
-      order.id,
-    );
+      push: {
+        title: 'Agendamento confirmado',
+        body,
+        data: this.orderData('BOOKING_CONFIRMED', order.id),
+      },
+    };
   }
 
   async notifyClientProviderOnTheWay(
     client: Recipient,
     order: OrderNotification,
   ): Promise<void> {
-    await this.sendSafely(() =>
-      this.compose(
-        client.email,
-        'provider-on-the-way',
-        {
-          subject: 'O prestador está a caminho',
-          greeting: `Olá, ${client.name}.`,
-          paragraphs: [
-            `O prestador do pedido #${order.id.toString()} ("${order.serviceTitle}") está a caminho.`,
-          ],
-          cta: {
-            label: 'Acompanhar pedido',
-            url: this.link(`/orders/${order.id.toString()}`),
-          },
-        },
-        `provider-on-the-way/${order.id.toString()}`,
-      ),
-    );
-    await this.pushTo(client, () => ({
-      title: 'Prestador a caminho',
-      body: `O prestador de "${order.serviceTitle}" está indo até você.`,
-      data: this.orderData('PROVIDER_ON_THE_WAY', order.id),
-    }));
-    await this.notifyInApp(
+    await this.deliverBundle(
       client,
-      'Prestador a caminho',
-      `O prestador de "${order.serviceTitle}" está indo até você.`,
-      'PROVIDER_ON_THE_WAY',
-      order.id,
+      order,
+      this.buildOrderNotification('on-the-way', client, order),
     );
   }
 
   async notifyClientServiceFinished(
     client: Recipient,
     order: OrderNotification,
-  ): Promise<void> {
-    await this.sendSafely(() =>
-      this.compose(
+  ) {
+    try {
+      await this.deliverBundle(
+        client,
+        order,
+        this.buildClientServiceFinished(client, order),
+      );
+    } catch {
+      this.logger.error('Failed to compose service completion notification');
+    }
+  }
+
+  buildClientServiceFinished(client: Recipient, order: OrderNotification) {
+    return {
+      email: this.compose(
         client.email,
         'service-finished',
         {
@@ -481,18 +444,133 @@ export class NotificationService {
         },
         `service-finished/${order.id.toString()}`,
       ),
-    );
-    await this.pushTo(client, () => ({
-      title: 'Serviço finalizado',
-      body: `Confirme a conclusão de "${order.serviceTitle}" ou reporte um problema.`,
-      data: this.orderData('SERVICE_FINISHED', order.id),
-    }));
+      push: {
+        title: 'Serviço finalizado',
+        body: `Confirme a conclusão de "${order.serviceTitle}" ou reporte um problema.`,
+        data: this.orderData('SERVICE_FINISHED', order.id),
+      },
+    };
+  }
+
+  /** A pure snapshot used by both direct delivery and the durable outbox. */
+  buildOrderNotification(
+    kind: 'requested' | 'on-the-way',
+    recipient: Recipient,
+    order: OrderNotification,
+  ) {
+    if (kind === 'requested')
+      return {
+        email: this.compose(
+          recipient.email,
+          'order-requested',
+          {
+            subject: 'Nova solicitação de serviço',
+            preheader: `"${order.serviceTitle}"${this.describeSchedule(order)}. Aceite ou recuse.`,
+            greeting: `Olá, ${recipient.name}.`,
+            paragraphs: [
+              `Você recebeu a solicitação #${order.id.toString()} para "${order.serviceTitle}"` +
+                `${this.describeSchedule(order)}.`,
+              'Responda o quanto antes: sem resposta, a solicitação expira e o horário volta para a sua agenda.',
+            ],
+            cta: {
+              label: 'Aceitar ou recusar',
+              url: this.link(`/provider/${order.id.toString()}/aprovacao`),
+            },
+          },
+          `order-requested/${order.id.toString()}`,
+        ),
+        push: {
+          title: 'Nova solicitação',
+          body: `"${order.serviceTitle}"${this.describeSchedule(order)}. Aceite ou recuse.`,
+          data: this.orderData('ORDER_REQUESTED', order.id),
+        },
+      };
+    if (kind === 'on-the-way')
+      return {
+        email: this.compose(
+          recipient.email,
+          'provider-on-the-way',
+          {
+            subject: 'O prestador está a caminho',
+            greeting: `Olá, ${recipient.name}.`,
+            paragraphs: [
+              `O prestador do pedido #${order.id.toString()} ("${order.serviceTitle}") está a caminho.`,
+            ],
+            cta: {
+              label: 'Acompanhar pedido',
+              url: this.link(`/orders/${order.id.toString()}`),
+            },
+          },
+          `provider-on-the-way/${order.id.toString()}`,
+        ),
+        push: {
+          title: 'Prestador a caminho',
+          body: `O prestador de "${order.serviceTitle}" está indo até você.`,
+          data: this.orderData('PROVIDER_ON_THE_WAY', order.id),
+        },
+      };
+    throw new Error('Unsupported order notification');
+  }
+
+  private async deliverBundle(
+    recipient: Recipient,
+    order: Pick<OrderNotification, 'id'>,
+    bundle: ReturnType<NotificationService['buildOrderNotification']> & {
+      inAppBody?: string;
+    },
+  ) {
+    await this.sendSafely(() => bundle.email);
+    await this.pushTo(recipient, () => bundle.push);
     await this.notifyInApp(
-      client,
-      'Serviço finalizado',
-      `Confirme a conclusão de "${order.serviceTitle}" ou reporte um problema.`,
-      'SERVICE_FINISHED',
+      recipient,
+      bundle.push.title,
+      bundle.inAppBody ?? bundle.push.body,
+      bundle.push.data.type,
       order.id,
+    );
+  }
+
+  async notifyWelcome(recipient: Recipient, userId: string) {
+    await this.sendSafely(() =>
+      this.compose(
+        recipient.email,
+        'welcome',
+        {
+          subject: 'Boas-vindas à Proxi!',
+          greeting: `Olá, ${recipient.name}!`,
+          paragraphs: [
+            'Seu cadastro na Proxi foi realizado com sucesso. Estamos felizes em ter você por aqui!',
+          ],
+          cta: { label: 'Acessar minha conta', url: this.link('/') },
+        },
+        `welcome/${userId}`,
+      ),
+    );
+  }
+
+  async notifyClientReviewRequested(
+    client: Recipient,
+    order: OrderNotification,
+  ) {
+    await this.sendSafely(() => this.buildClientReviewRequested(client, order));
+  }
+
+  buildClientReviewRequested(client: Recipient, order: OrderNotification) {
+    return this.compose(
+      client.email,
+      'review',
+      {
+        subject: 'Como foi seu atendimento? Avalie na Proxi',
+        greeting: `Olá, ${client.name}!`,
+        paragraphs: [
+          `A conclusão de ${order.serviceTitle} foi confirmada. Sua opinião ajuda outros clientes!`,
+        ],
+        cta: {
+          label: 'Avaliar o serviço e o prestador',
+          url: this.link(`/orders/${order.id}/review`),
+        },
+      },
+      `order-review/${order.id}`,
     );
   }
 
@@ -572,19 +650,6 @@ export class NotificationService {
 
   private link(path: string): string {
     return `${this.frontendUrl}${path}`;
-  }
-
-  /** FRONTEND_URL; sem ela, a primeira origem pública configurada para CORS. */
-  private resolveFrontendUrl(config?: ConfigService): string {
-    const configured =
-      config?.get<string>('FRONTEND_URL')?.trim() ||
-      config
-        ?.get<string>('PUBLIC_FRONTEND_ORIGINS')
-        ?.split(',')
-        .map((origin) => origin.trim())
-        .find(Boolean) ||
-      DEFAULT_FRONTEND_URL;
-    return configured.replace(/\/+$/, '');
   }
 
   private formatDate(date: Date): string {

@@ -4,7 +4,7 @@ import type { PublicUserProfile } from '@taskgo/shared';
 
 import { AuthController } from './auth.controller';
 import { AuthTokenService } from './auth-token.service';
-import { ProviderHomeService } from './provider-home.service';
+import { ProviderHomeService } from '../provider/dashboard/provider-home.service';
 import { RefreshTokenService } from './refresh-token.service';
 
 describe('Auth Controller', () => {

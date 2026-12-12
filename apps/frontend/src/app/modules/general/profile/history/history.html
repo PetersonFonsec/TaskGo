@@ -6,22 +6,40 @@
     </div>
     <!-- Sem nenhum pedido, a busca fica só no estado vazio (uma ação por vez). -->
     @if (showSearch()) {
-      <a tgButton appearance="outline" size="sm" iconStart="magnifying-glass" [routerLink]="searchLink">
+      <a
+        tgButton
+        appearance="outline"
+        size="sm"
+        iconStart="magnifying-glass"
+        [routerLink]="searchLink"
+      >
         Buscar serviço
       </a>
     }
   </header>
 
   @if (actionError(); as message) {
-    <tg-alert tone="danger" title="Não deu para atualizar" dismissible (closed)="actionError.set('')">
+    <tg-alert
+      tone="danger"
+      title="Não deu para atualizar"
+      dismissible
+      (closed)="actionError.set('')"
+    >
       {{ message }}
     </tg-alert>
   }
 
   @if (reconcileFailed()) {
-    <tg-alert tone="warning" title="A lista ainda não mostra o status novo" dismissible (closed)="reconcileFailed.set(false)">
+    <tg-alert
+      tone="warning"
+      title="A lista ainda não mostra o status novo"
+      dismissible
+      (closed)="reconcileFailed.set(false)"
+    >
       O atendimento foi atualizado, mas a lista continua com o status anterior.
-      <button tgButton tgAlertAction type="button" appearance="outline" size="sm" (click)="load()">Recarregar lista</button>
+      <button tgButton tgAlertAction type="button" appearance="outline" size="sm" (click)="load()">
+        Recarregar lista
+      </button>
     </tg-alert>
   }
 
@@ -75,7 +93,13 @@
               <tg-empty-state class="orders__empty" [icon]="copy.icon" [title]="copy.title">
                 {{ copy.text }}
                 @if (copy.search) {
-                  <a tgButton tgEmptyAction appearance="outline" size="sm" [routerLink]="searchLink">
+                  <a
+                    tgButton
+                    tgEmptyAction
+                    appearance="outline"
+                    size="sm"
+                    [routerLink]="searchLink"
+                  >
                     Buscar serviço
                   </a>
                 }
@@ -86,4 +110,25 @@
       </tg-tabs>
     </tg-loading>
   }
+  <nav aria-label="Páginas de pedidos" class="order-pagination">
+    <button
+      tgButton
+      appearance="outline"
+      size="sm"
+      [disabled]="loading() || page() === 1 || updating().size > 0"
+      (click)="changePage(-1)"
+    >
+      Anterior
+    </button>
+    <span aria-live="polite">Pedidos desta página · {{ page() }}</span>
+    <button
+      tgButton
+      appearance="outline"
+      size="sm"
+      [disabled]="loading() || !hasNextPage() || updating().size > 0"
+      (click)="changePage(1)"
+    >
+      Próxima
+    </button>
+  </nav>
 </div>

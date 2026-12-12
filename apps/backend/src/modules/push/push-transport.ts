@@ -8,6 +8,8 @@ export interface PushMessage {
 export interface PushDeliveryResult {
   /** Tokens que o provedor declarou inválidos ou desinstalados. */
   invalidTokens: string[];
+  /** Transient/unclassified failures; durable callers must retry. */
+  failedTokens?: string[];
 }
 
 /**

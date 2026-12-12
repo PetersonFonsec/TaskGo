@@ -1,3 +1,5 @@
+import { WelcomeEmailHandler } from './welcome-email.handler';
+import { NotificationOutboxService } from './notification-outbox.service';
 import { Module } from '@nestjs/common';
 
 import { PushModule } from '../push/push.module';
@@ -9,7 +11,12 @@ import { NotificationsController } from './notifications.controller';
 @Module({
   imports: [EmailModule, PushModule],
   controllers: [NotificationsController],
-  providers: [NotificationService, InAppNotificationService],
-  exports: [NotificationService],
+  providers: [
+    WelcomeEmailHandler,
+    NotificationService,
+    InAppNotificationService,
+    NotificationOutboxService,
+  ],
+  exports: [NotificationService, NotificationOutboxService],
 })
 export class NotificationModule {}

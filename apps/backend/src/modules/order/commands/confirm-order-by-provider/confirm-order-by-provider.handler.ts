@@ -7,7 +7,7 @@ import { CommandHandler, ICommandHandler } from '@nestjs/cqrs';
 import { OrderStatus } from '@prisma/client';
 
 import { PrismaService } from '../../../../prisma/prisma.service';
-import { NotificationService } from '../../../notification/notification.service';
+import { NotificationOutboxService } from '../../../notification/notification-outbox.service';
 import { ConfirmOrderByProviderCommand } from './confirm-order-by-provider.command';
 
 @CommandHandler(ConfirmOrderByProviderCommand)
@@ -16,7 +16,7 @@ export class ConfirmOrderByProviderHandler
 {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly notifications: NotificationService,
+    private readonly notifications: NotificationOutboxService,
   ) {}
 
   async execute({ orderId, providerId }: ConfirmOrderByProviderCommand) {
@@ -42,25 +42,23 @@ export class ConfirmOrderByProviderHandler
         'Only AGUARDANDO_APROVACAO orders can be confirmed',
       );
     }
-    const updated = await this.prisma.order.update({
-      where: { id: orderId, status: OrderStatus.AGUARDANDO_APROVACAO },
-      data: {
-        status: OrderStatus.AGUARDANDO_PAGAMENTO,
-        orderTimeline: {
-          create: {
-            event: 'ACCEPTED',
-            createdBy: 'PRESTADOR',
-            createdAt: new Date(),
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.order.update({
+        where: { id: orderId, status: OrderStatus.AGUARDANDO_APROVACAO },
+        data: {
+          status: OrderStatus.AGUARDANDO_PAGAMENTO,
+          orderTimeline: {
+            create: {
+              event: 'ACCEPTED',
+              createdBy: 'PRESTADOR',
+              createdAt: new Date(),
+            },
           },
         },
-      },
-    });
+      });
 
-    void this.notifications.notifyClientOrderAccepted(order.client, {
-      id: orderId,
-      serviceTitle: order.service.title,
-      scheduledFor: order.scheduledFor,
+      await this.notifications.enqueueOrder(tx, 'accepted', orderId);
+      return updated;
     });
-    return updated;
   }
 }

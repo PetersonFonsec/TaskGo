@@ -37,14 +37,14 @@ function setup({
     $transaction: jest.fn((callback) => callback(tx)),
   };
   const configService = { get: jest.fn((key: string) => config[key]) };
-  const eventBus = { publish: jest.fn() };
+  const expirationHandler = { handle: jest.fn() };
   const service = new OrderExpirationService(
     prisma as any,
     new OrderExpirationPolicy(configService as any),
     configService as any,
-    eventBus as any,
+    expirationHandler as any,
   );
-  return { service, prisma, tx, eventBus };
+  return { service, prisma, tx, expirationHandler };
 }
 
 const awaitingApproval = (overrides = {}) => ({
@@ -61,7 +61,7 @@ describe('OrderExpirationService', () => {
   afterEach(() => jest.useRealTimers());
 
   it('expira pedido sem resposta do prestador e libera o horário', async () => {
-    const { service, tx, eventBus } = setup({
+    const { service, tx, expirationHandler } = setup({
       candidates: [awaitingApproval()],
     });
 
@@ -89,7 +89,8 @@ describe('OrderExpirationService', () => {
         createdAt: now,
       }),
     });
-    expect(eventBus.publish).toHaveBeenCalledWith(
+    expect(expirationHandler.handle).toHaveBeenCalledWith(
+      tx,
       new OrderExpiredEvent(
         1n,
         OrderStatus.AGUARDANDO_APROVACAO,
@@ -100,7 +101,7 @@ describe('OrderExpirationService', () => {
   });
 
   it('expira pagamento não iniciado após o prazo contado do aceite', async () => {
-    const { service, tx, eventBus } = setup({
+    const { service, tx, expirationHandler } = setup({
       candidates: [
         awaitingApproval({
           status: OrderStatus.AGUARDANDO_PAGAMENTO,
@@ -120,13 +121,14 @@ describe('OrderExpirationService', () => {
       skipped: 0,
     });
     expect(tx.payment.updateMany).not.toHaveBeenCalled();
-    expect(eventBus.publish).toHaveBeenCalledWith(
+    expect(expirationHandler.handle).toHaveBeenCalledWith(
+      tx,
       expect.objectContaining({ reason: 'PAYMENT_TIMEOUT' }),
     );
   });
 
   it('expira quando o horário agendado já passou', async () => {
-    const { service, eventBus } = setup({
+    const { service, tx, expirationHandler } = setup({
       candidates: [
         awaitingApproval({
           requestedAt: hoursAgo(1),
@@ -139,7 +141,8 @@ describe('OrderExpirationService', () => {
       expired: 1,
       skipped: 0,
     });
-    expect(eventBus.publish).toHaveBeenCalledWith(
+    expect(expirationHandler.handle).toHaveBeenCalledWith(
+      tx,
       expect.objectContaining({ reason: 'SCHEDULE_PASSED' }),
     );
   });
@@ -172,7 +175,7 @@ describe('OrderExpirationService', () => {
   ])(
     'não expira com pagamento %s (estado canônico relido sob lock)',
     async (_label, status, providerChargeId, attempt) => {
-      const { service, tx, eventBus } = setup({
+      const { service, tx, expirationHandler } = setup({
         candidates: [
           awaitingApproval({ status: OrderStatus.AGUARDANDO_PAGAMENTO }),
         ],
@@ -187,12 +190,12 @@ describe('OrderExpirationService', () => {
       expect(tx.$queryRaw).toHaveBeenCalled();
       expect(tx.order.updateMany).not.toHaveBeenCalled();
       expect(tx.orderTimeline.create).not.toHaveBeenCalled();
-      expect(eventBus.publish).not.toHaveBeenCalled();
+      expect(expirationHandler.handle).not.toHaveBeenCalled();
     },
   );
 
   it('não grava nada quando outra operação mudou o pedido (updateMany count=0)', async () => {
-    const { service, tx, eventBus } = setup({
+    const { service, tx, expirationHandler } = setup({
       candidates: [awaitingApproval()],
       updateCount: 0,
     });
@@ -203,7 +206,7 @@ describe('OrderExpirationService', () => {
     });
     expect(tx.payment.updateMany).not.toHaveBeenCalled();
     expect(tx.orderTimeline.create).not.toHaveBeenCalled();
-    expect(eventBus.publish).not.toHaveBeenCalled();
+    expect(expirationHandler.handle).not.toHaveBeenCalled();
   });
 
   it('busca somente pedidos sem cobrança viva e respeita prazos configurados', async () => {

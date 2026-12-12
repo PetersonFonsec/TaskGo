@@ -34,7 +34,7 @@ type AddressWriteData = {
 
 @Injectable()
 export class AddressService extends PaginationService<Address> {
-  constructor(public prisma: PrismaService) {
+  constructor(private readonly prisma: PrismaService) {
     super(prisma.address as unknown as PaginationDelegate<Address>, {
       defaultSortBy: 'id',
       defaultOrder: 'asc',

@@ -1,4 +1,6 @@
-import { NotificationsModule } from '../notifications/notifications.module';
+import { BookingAvailabilityPolicy } from './policies/booking-availability.policy';
+import { OrderTransitionsService } from './order-transitions.service';
+import { OrderDisputesService } from './order-disputes.service';
 import {
   OrderDisputesController,
   AdminOrderDisputesController,
@@ -18,7 +20,6 @@ import { OrderExpiredHandler } from './events/order-expired.handler';
 
 @Module({
   imports: [
-    NotificationsModule,
     AdminAuthModule,
     ProviderModule,
     CqrsModule,
@@ -31,6 +32,9 @@ import { OrderExpiredHandler } from './events/order-expired.handler';
     AdminOrderDisputesController,
   ],
   providers: [
+    BookingAvailabilityPolicy,
+    OrderTransitionsService,
+    OrderDisputesService,
     ...OrderQueryHandlers,
     ...OrderCommandHandlers,
     OrderExpirationPolicy,

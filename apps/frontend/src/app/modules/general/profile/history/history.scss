@@ -60,3 +60,12 @@
   gap: var(--tg-space-2);
   padding: var(--tg-space-3) 0;
 }
+
+.order-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-block: 1.5rem;
+}

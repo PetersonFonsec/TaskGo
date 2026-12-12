@@ -14,7 +14,12 @@
         {{ firstName() ? 'Olá, ' + firstName() : 'Olá' }}
       </h1>
       <p class="customer-home__lead">O que você precisa hoje?</p>
-      <a tgButton iconStart="magnifying-glass" class="customer-home__search" [routerLink]="searchLink">
+      <a
+        tgButton
+        iconStart="magnifying-glass"
+        class="customer-home__search"
+        [routerLink]="searchLink"
+      >
         Buscar serviço
       </a>
     </div>
@@ -139,4 +144,25 @@
       </ul>
     </section>
   }
+  <nav aria-label="Páginas de pedidos" class="order-pagination">
+    <button
+      tgButton
+      appearance="outline"
+      size="sm"
+      [disabled]="ordersLoading() || page() === 1"
+      (click)="changePage(-1)"
+    >
+      Anterior
+    </button>
+    <span aria-live="polite">Pedidos desta página · {{ page() }}</span>
+    <button
+      tgButton
+      appearance="outline"
+      size="sm"
+      [disabled]="ordersLoading() || !hasNextPage()"
+      (click)="changePage(1)"
+    >
+      Próxima
+    </button>
+  </nav>
 </main>

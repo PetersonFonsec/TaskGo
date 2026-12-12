@@ -1,15 +1,18 @@
-import { NotificationEmailService } from '../../../notifications/notification-email.service';
+import {
+  confirmationEligibility,
+  isPaidForCompletion,
+} from '../../policies/confirmation-eligibility.policy';
 import {
   BadRequestException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
 import { CommandHandler, ICommandHandler } from '@nestjs/cqrs';
-import { OrderStatus, PaymentStatus, UserType } from '@prisma/client';
+import { OrderStatus, UserType } from '@prisma/client';
 
 import { PrismaService } from '../../../../prisma/prisma.service';
 import { PaymentService } from '../../../payments/payment.service';
-import { NotificationService } from '../../../notification/notification.service';
+import { NotificationOutboxService } from '../../../notification/notification-outbox.service';
 import { ConfirmOrderCompletionCommand } from './confirm-order-completion.command';
 
 @CommandHandler(ConfirmOrderCompletionCommand)
@@ -18,9 +21,8 @@ export class ConfirmOrderCompletionHandler
 {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly email: NotificationEmailService,
     private readonly paymentService: PaymentService,
-    private readonly notifications: NotificationService,
+    private readonly notifications: NotificationOutboxService,
   ) {}
 
   async execute({ orderId, clientId, payload }: ConfirmOrderCompletionCommand) {
@@ -28,11 +30,13 @@ export class ConfirmOrderCompletionHandler
       where: { id: orderId },
       select: {
         clientId: true,
+        client: { select: { id: true, email: true, name: true } },
         status: true,
         providerFinishedAt: true,
         finalPrice: true,
         service: {
           select: {
+            title: true,
             provider: {
               select: {
                 user: { select: { id: true, email: true, name: true } },
@@ -62,57 +66,18 @@ export class ConfirmOrderCompletionHandler
       throw new ForbiddenException(
         'Apenas o cliente deste pedido pode confirmar a conclusão',
       );
-    if (order.status === OrderStatus.CONCLUIDO)
-      throw new BadRequestException('Este serviço já foi confirmado');
-    if (order.status !== OrderStatus.AGUARDANDO_CONFIRMACAO_CLIENTE) {
-      throw new BadRequestException(
-        'Este pedido não está aguardando confirmação',
-      );
-    }
-    if (!order.providerFinishedAt)
-      throw new BadRequestException(
-        'O prestador ainda não informou a conclusão',
-      );
-    if (order.finalPrice === null)
-      throw new BadRequestException('O pedido não possui valor final');
-    if (!order.payment)
-      throw new BadRequestException('Pagamento do pedido não encontrado');
-
-    if (
-      Math.round(Number(order.finalPrice) * 100) !==
-      Math.round(Number(order.payment.amount) * 100)
-    )
-      throw new BadRequestException(
-        'Valor final diverge do pagamento acordado',
-      );
-
-    const paidStatuses = [
-      PaymentStatus.PAGO,
-      PaymentStatus.CAPTURED,
-      PaymentStatus.RELEASED,
-    ];
-    if (
-      order.payment.method === 'PIX' &&
-      !paidStatuses.includes(order.payment.status as any)
-    ) {
-      throw new BadRequestException('Pagamento ainda não confirmado');
-    }
+    const openDispute = await this.prisma.orderDispute.findFirst({
+      where: { orderId, status: { in: ['OPEN', 'UNDER_REVIEW'] } },
+      select: { id: true },
+    });
+    const eligibility = confirmationEligibility(order, Boolean(openDispute));
+    if (!eligibility.canConfirm)
+      throw new BadRequestException(eligibility.reason);
     const reconciled = await this.paymentService.reconcilePayment(
-      order.payment.id,
+      order.payment!.id,
     );
-    if (
-      order.payment.method === 'PIX' &&
-      !paidStatuses.includes(reconciled.status as any)
-    )
+    if (!isPaidForCompletion(reconciled.status))
       throw new BadRequestException('Pagamento não confirmado no gateway');
-    if (order.payment.method !== 'PIX')
-      throw new BadRequestException(
-        'Conclusão disponível apenas para PIX neste MVP',
-      );
-    const capture = {
-      capturedAt:
-        order.payment.capturedAt ?? order.payment.paidAt ?? new Date(),
-    };
     const confirmedAt = new Date();
 
     const response = await this.prisma.$transaction(async (prisma) => {
@@ -120,16 +85,20 @@ export class ConfirmOrderCompletionHandler
       const currentPayment = await prisma.payment.findUniqueOrThrow({
         where: { id: order.payment!.id },
       });
-      if (!paidStatuses.includes(currentPayment.status as any))
-        throw new BadRequestException('Pagamento não permite conclusão');
       await prisma.$queryRaw`SELECT id FROM pedidos WHERE id = ${orderId} FOR UPDATE`;
       const dispute = await prisma.orderDispute.findFirst({
         where: { orderId, status: { in: ['OPEN', 'UNDER_REVIEW'] } },
       });
-      if (dispute)
-        throw new BadRequestException(
-          'Aguarde a análise do problema reportado antes de confirmar',
-        );
+      const currentOrder = await prisma.order.findUniqueOrThrow({
+        where: { id: orderId },
+      });
+      if (currentOrder.clientId !== clientId) throw new ForbiddenException();
+      const currentEligibility = confirmationEligibility(
+        { ...currentOrder, payment: currentPayment },
+        Boolean(dispute),
+      );
+      if (!currentEligibility.canConfirm)
+        throw new BadRequestException(currentEligibility.reason);
       const changed = await prisma.order.updateMany({
         where: {
           id: orderId,
@@ -141,7 +110,10 @@ export class ConfirmOrderCompletionHandler
       if (changed.count !== 1)
         throw new BadRequestException('Este pedido já foi confirmado');
 
-      await this.paymentService.enqueueSettlement(prisma, currentPayment);
+      const payment = await this.paymentService.confirmCompletion(
+        prisma,
+        currentPayment,
+      );
 
       await prisma.orderCompletion.upsert({
         where: { orderId },
@@ -154,15 +126,6 @@ export class ConfirmOrderCompletionHandler
           confirmedByClientAt: confirmedAt,
           clientNotes: payload.clientNotes?.trim() || null,
         },
-      });
-      const payment = await prisma.payment.update({
-        where: { id: order.payment!.id },
-        data: {
-          status: PaymentStatus.PAGO,
-          capturedAt: capture.capturedAt,
-          paidAt: capture.capturedAt,
-        },
-        select: { status: true, paidAt: true },
       });
       await prisma.orderTimeline.createMany({
         data: [
@@ -178,18 +141,13 @@ export class ConfirmOrderCompletionHandler
             event: 'PAYMENT_CAPTURED',
             description: 'Pagamento capturado com sucesso.',
             createdBy: UserType.CLIENTE,
-            createdAt: capture.capturedAt,
+            createdAt: payment.paidAt!,
           },
         ],
       });
+      await this.notifications.enqueueOrder(prisma, 'completed', orderId);
       return payment;
     });
-
-    await this.notifications.notifyProviderOrderConfirmed(
-      order.service.provider.user,
-      orderId,
-    );
-    await this.email.order('review', orderId);
     return {
       id: orderId.toString(),
       status: OrderStatus.CONCLUIDO,
