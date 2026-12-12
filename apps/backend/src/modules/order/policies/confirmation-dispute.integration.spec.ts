@@ -98,8 +98,7 @@ suite('Confirmation revalidation against concurrent disputes', () => {
       confirmCompletion: jest.fn(),
     };
     const notifications = {
-      notifyProviderOrderConfirmed: jest.fn(),
-      notifyClientReviewRequested: jest.fn(),
+      enqueueOrder: jest.fn(),
     };
     const command = new ConfirmOrderCompletionHandler(
       db as PrismaService,
@@ -131,7 +130,7 @@ suite('Confirmation revalidation against concurrent disputes', () => {
       'Há um problema em análise para este pedido.',
     );
     expect(payments.confirmCompletion).not.toHaveBeenCalled();
-    expect(notifications.notifyClientReviewRequested).not.toHaveBeenCalled();
+    expect(notifications.enqueueOrder).not.toHaveBeenCalled();
     const order = await db.order.findUniqueOrThrow({ where: { id: orderId } });
     expect(order.status).toBe('AGUARDANDO_CONFIRMACAO_CLIENTE');
     expect(order.clientConfirmedAt).toBeNull();

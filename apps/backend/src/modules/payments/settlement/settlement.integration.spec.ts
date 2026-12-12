@@ -102,8 +102,7 @@ describeDatabase('AbacatePay concurrency with PostgreSQL', () => {
     providerId = provider.id;
     serviceId = service.id;
     const payments = new PaymentService(gateway, db as any, strategies, {
-      notifyClientPaymentConfirmed: jest.fn(),
-      notifyProviderBookingConfirmed: jest.fn(),
+      enqueueOrder: jest.fn(),
     } as any);
     await db.$transaction((tx) => payments.enqueueSettlement(tx, payment));
   });
@@ -178,8 +177,7 @@ describeDatabase('AbacatePay concurrency with PostgreSQL', () => {
       where: { id: paymentId },
     });
     const payments = new PaymentService(gateway, db as any, strategies, {
-      notifyClientPaymentConfirmed: jest.fn(),
-      notifyProviderBookingConfirmed: jest.fn(),
+      enqueueOrder: jest.fn(),
     } as any);
     await expect(
       db.$transaction(async (tx) => {
@@ -219,8 +217,7 @@ describeDatabase('AbacatePay concurrency with PostgreSQL', () => {
       { getOrThrow: () => 0.12 } as any,
       strategies,
       {
-        notifyClientPaymentConfirmed: jest.fn(),
-        notifyProviderBookingConfirmed: jest.fn(),
+        enqueueOrder: jest.fn(),
       } as any,
     );
     const results = await Promise.allSettled([

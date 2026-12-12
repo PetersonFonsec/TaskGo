@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import {
   OrderStatus,
   Payment,
@@ -7,7 +7,7 @@ import {
   UserType,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { NotificationService } from '../notification/notification.service';
+import { NotificationOutboxService } from '../notification/notification-outbox.service';
 import { SettlementStrategies } from './settlement/settlement-strategies';
 import { PaymentGateway, Charge } from './payment-gateway';
 import {
@@ -22,13 +22,11 @@ type FinancialPayment = Pick<
 >;
 @Injectable()
 export class PaymentService {
-  private readonly logger = new Logger(PaymentService.name);
-
   constructor(
     private readonly gateway: PaymentGateway,
     private readonly prisma: PrismaService,
     private readonly strategies: SettlementStrategies,
-    private readonly notifications: NotificationService,
+    private readonly notifications: NotificationOutboxService,
   ) {}
 
   private assertProvider(payment: Payment) {
@@ -192,131 +190,104 @@ export class PaymentService {
     });
   }
 
-  async reconcilePayment(paymentId: bigint) {
-    let scheduledOrderId = null as bigint | null;
-    const reconciled = await this.prisma.$transaction(
-      async (tx) => {
-        await tx.$queryRaw`SELECT pg_advisory_xact_lock(${paymentId})::text`;
-        const payment = await tx.payment.findUniqueOrThrow({
-          where: { id: paymentId },
-        });
-        this.assertProvider(payment);
-        if (!payment.providerChargeId || this.gateway.simulated) return payment;
-        const charge = await this.gateway.getCharge(payment.providerChargeId);
-        this.validateCharge(payment, charge);
-        const status = gatewayPaymentStatus(charge.status);
-        if (
-          terminalStatuses.includes(payment.status) &&
-          !terminalStatuses.includes(status)
-        )
-          return payment;
-        if (
-          paidStatuses.includes(payment.status) &&
-          [
-            PaymentStatus.PENDENTE,
-            PaymentStatus.AUTORIZADO,
-            PaymentStatus.FALHOU,
-          ].includes(status as any)
-        )
-          return payment;
-        if (payment.status === status) return payment;
-        const now = new Date();
-        const saved = await tx.payment.update({
-          where: { id: payment.id },
-          data: {
-            status,
-            ...(status === PaymentStatus.PAGO
-              ? {
-                  paidAt: payment.paidAt ?? now,
-                  capturedAt: payment.capturedAt ?? now,
-                }
-              : {}),
-            ...(status === PaymentStatus.CANCELADO
-              ? { canceledAt: payment.canceledAt ?? now }
-              : {}),
-            ...(status === PaymentStatus.REEMBOLSADO
-              ? { refundedAt: payment.refundedAt ?? now }
-              : {}),
-            rawProviderResponse: { id: charge.id, status: charge.status },
-          },
-        });
-        const paid =
-          paidStatuses.includes(status) &&
-          !payment.refundRequestedAt &&
-          !payment.settlementBlockedAt;
-        const changed = await tx.order.updateMany({
-          where: {
-            id: payment.orderId,
-            status: paid
-              ? OrderStatus.AGUARDANDO_PAGAMENTO
-              : OrderStatus.AGENDADO,
-          },
-          data: {
-            status: paid
-              ? OrderStatus.AGENDADO
-              : OrderStatus.AGUARDANDO_PAGAMENTO,
-          },
-        });
-        if (paid && changed.count === 1) scheduledOrderId = payment.orderId;
-        await tx.orderTimeline.create({
-          data: {
-            orderId: payment.orderId,
-            event: paid ? 'PAYMENT_CAPTURED' : 'CANCELED',
-            description: `Conciliação financeira: ${status}.`,
-            createdBy: UserType.CLIENTE,
-            createdAt: now,
-          },
-        });
-        return saved;
-      },
-      { timeout: 60000 },
-    );
-    // Somente a transição AGUARDANDO_PAGAMENTO -> AGENDADO avisa o cliente, após o commit.
-    if (scheduledOrderId !== null)
-      void this.notifyPaymentConfirmed(scheduledOrderId);
-    return reconciled;
-  }
-
-  /** Disparado sem aguardar: falhas são apenas registradas e não afetam a conciliação. */
-  private async notifyPaymentConfirmed(orderId: bigint) {
-    try {
-      const order = await this.prisma.order.findUnique({
-        where: { id: orderId },
-        select: {
-          scheduledFor: true,
-          client: { select: { id: true, email: true, name: true } },
-          service: {
-            select: {
-              title: true,
-              provider: {
-                select: {
-                  user: { select: { id: true, email: true, name: true } },
-                },
-              },
-            },
-          },
-        },
+  async reconcilePayment(paymentId: bigint): Promise<Payment> {
+    // Fetch outside the transaction. If a competing writer moved the payment,
+    // discard this observation and read the gateway again without holding a lock.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const snapshot = await this.prisma.payment.findUniqueOrThrow({
+        where: { id: paymentId },
       });
-      if (!order) return;
-      const summary = {
-        id: orderId,
-        serviceTitle: order.service.title,
-        scheduledFor: order.scheduledFor,
-      };
-      await this.notifications.notifyClientPaymentConfirmed(
-        order.client,
-        summary,
+      this.assertProvider(snapshot);
+      const charge =
+        snapshot.providerChargeId && !this.gateway.simulated
+          ? await this.gateway.getCharge(snapshot.providerChargeId)
+          : null;
+      const result = await this.prisma.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT pg_advisory_xact_lock(${paymentId})::text`;
+          const payment = await tx.payment.findUniqueOrThrow({
+            where: { id: paymentId },
+          });
+          this.assertProvider(payment);
+          if (
+            payment.providerChargeId !== snapshot.providerChargeId ||
+            payment.status !== snapshot.status
+          )
+            return null;
+          if (!charge) return payment;
+          this.validateCharge(payment, charge);
+          const status = gatewayPaymentStatus(charge.status);
+          if (
+            terminalStatuses.includes(payment.status) &&
+            !terminalStatuses.includes(status)
+          )
+            return payment;
+          if (
+            paidStatuses.includes(payment.status) &&
+            [
+              PaymentStatus.PENDENTE,
+              PaymentStatus.AUTORIZADO,
+              PaymentStatus.FALHOU,
+            ].includes(status as any)
+          )
+            return payment;
+          if (payment.status === status) return payment;
+          const now = new Date();
+          const saved = await tx.payment.update({
+            where: { id: payment.id },
+            data: {
+              status,
+              ...(status === PaymentStatus.PAGO
+                ? {
+                    paidAt: payment.paidAt ?? now,
+                    capturedAt: payment.capturedAt ?? now,
+                  }
+                : {}),
+              ...(status === PaymentStatus.CANCELADO
+                ? { canceledAt: payment.canceledAt ?? now }
+                : {}),
+              ...(status === PaymentStatus.REEMBOLSADO
+                ? { refundedAt: payment.refundedAt ?? now }
+                : {}),
+              rawProviderResponse: { id: charge.id, status: charge.status },
+            },
+          });
+          const paid =
+            paidStatuses.includes(status) &&
+            !payment.refundRequestedAt &&
+            !payment.settlementBlockedAt;
+          const changed = await tx.order.updateMany({
+            where: {
+              id: payment.orderId,
+              status: paid
+                ? OrderStatus.AGUARDANDO_PAGAMENTO
+                : OrderStatus.AGENDADO,
+            },
+            data: {
+              status: paid
+                ? OrderStatus.AGENDADO
+                : OrderStatus.AGUARDANDO_PAGAMENTO,
+            },
+          });
+          if (paid && changed.count === 1)
+            await this.notifications.enqueueOrder(tx, 'paid', payment.orderId);
+          await tx.orderTimeline.create({
+            data: {
+              orderId: payment.orderId,
+              event: paid ? 'PAYMENT_CAPTURED' : 'CANCELED',
+              description: `Conciliação financeira: ${status}.`,
+              createdBy: UserType.CLIENTE,
+              createdAt: now,
+            },
+          });
+          return saved;
+        },
+        { timeout: 60000 },
       );
-      const provider = order.service.provider?.user;
-      if (provider)
-        await this.notifications.notifyProviderBookingConfirmed(
-          provider,
-          summary,
-        );
-    } catch (error) {
-      this.logger.error(
-        `Falha ao preparar aviso de pagamento do pedido ${orderId.toString()}: ${(error as Error).message}`,
-      );
+      if (result) return result;
     }
+    throw new BadRequestException(
+      'Pagamento alterado durante a conciliação. Tente novamente.',
+    );
   }
 }

@@ -5,7 +5,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { EventBus } from '@nestjs/cqrs';
+import { OrderExpiredHandler } from '../events/order-expired.handler';
 import {
   OrderEventType,
   OrderStatus,
@@ -77,7 +77,7 @@ export class OrderExpirationService implements OnModuleInit, OnModuleDestroy {
     private readonly prisma: PrismaService,
     private readonly policy: OrderExpirationPolicy,
     private readonly config: ConfigService,
-    private readonly eventBus: EventBus,
+    private readonly expirationHandler: OrderExpiredHandler,
   ) {}
 
   onModuleInit() {
@@ -261,18 +261,12 @@ export class OrderExpirationService implements OnModuleInit, OnModuleDestroy {
           createdAt: now,
         },
       });
-      return true;
-    });
-
-    if (expired)
-      this.onOrderExpired(
+      await this.expirationHandler.handle(
+        tx,
         new OrderExpiredEvent(candidate.id, candidate.status, reason, now),
       );
+      return true;
+    });
     return expired;
-  }
-
-  /** Ponto de ligação das notificações de expiração (EventsHandler). */
-  protected onOrderExpired(event: OrderExpiredEvent) {
-    this.eventBus.publish(event);
   }
 }

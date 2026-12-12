@@ -5,7 +5,7 @@ describe('Finish order financial integrity', () => {
   let db: any;
   let order: any;
   let handler: FinishOrderHandler;
-  let notifications: { notifyClientServiceFinished: jest.Mock };
+  let notifications: { enqueueOrder: jest.Mock };
   beforeEach(() => {
     order = {
       status: 'EM_ANDAMENTO',
@@ -27,7 +27,7 @@ describe('Finish order financial integrity', () => {
       orderTimeline: { create: jest.fn() },
     };
     db.$transaction = jest.fn((fn) => fn(db));
-    notifications = { notifyClientServiceFinished: jest.fn() };
+    notifications = { enqueueOrder: jest.fn() };
     handler = new FinishOrderHandler(db, notifications as any);
   });
   it.each([0, 149, 151])('refuses price changes to %s', async (finalPrice) => {
@@ -37,7 +37,7 @@ describe('Finish order financial integrity', () => {
       'O valor final deve ser igual ao valor combinado e pago.',
     );
     expect(db.$transaction).not.toHaveBeenCalled();
-    expect(notifications.notifyClientServiceFinished).not.toHaveBeenCalled();
+    expect(notifications.enqueueOrder).not.toHaveBeenCalled();
   });
   it('refuses unfunded PIX and blocked providers', async () => {
     order.payment.status = 'AUTHORIZED';
@@ -63,18 +63,15 @@ describe('Finish order financial integrity', () => {
     );
     expect(db.orderTimeline.create).toHaveBeenCalledTimes(1);
   });
-  it('asks the client to confirm after the commit', async () => {
+  it('asks the client to confirm within the transaction', async () => {
     await handler.execute(new FinishOrderCommand(1n, 42n, { finalPrice: 150 }));
-    expect(notifications.notifyClientServiceFinished).toHaveBeenCalledWith(
-      { email: 'cliente@proxi.test', name: 'Cliente' },
-      { id: 1n, serviceTitle: 'Pintura' },
-    );
+    expect(notifications.enqueueOrder).toHaveBeenCalledWith(db, 'finished', 1n);
   });
   it('does not notify when the transaction fails', async () => {
     db.$transaction.mockRejectedValue(new Error('conflict'));
     await expect(
       handler.execute(new FinishOrderCommand(1n, 42n, { finalPrice: 150 })),
     ).rejects.toThrow('conflict');
-    expect(notifications.notifyClientServiceFinished).not.toHaveBeenCalled();
+    expect(notifications.enqueueOrder).not.toHaveBeenCalled();
   });
 });

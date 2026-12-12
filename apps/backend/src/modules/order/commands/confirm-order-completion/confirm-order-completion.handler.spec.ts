@@ -42,8 +42,7 @@ describe('ConfirmOrderCompletionHandler', () => {
         .mockResolvedValue({ status: 'PAGO', paidAt: new Date() }),
     };
     const notifications: any = {
-      notifyProviderOrderConfirmed: jest.fn(),
-      notifyClientReviewRequested: jest.fn(),
+      enqueueOrder: jest.fn(),
     };
     return {
       tx,
@@ -72,9 +71,10 @@ describe('ConfirmOrderCompletionHandler', () => {
     );
     expect(tx.orderTimeline.createMany).toHaveBeenCalledTimes(1);
     expect(result.status).toBe('CONCLUIDO');
-    expect(notifications.notifyClientReviewRequested).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 2n }),
-      { id: 10n, serviceTitle: 'Serviço' },
+    expect(notifications.enqueueOrder).toHaveBeenCalledWith(
+      tx,
+      'completed',
+      10n,
     );
   });
   it.each([
@@ -125,7 +125,7 @@ describe('ConfirmOrderCompletionHandler', () => {
     await expect(
       handler.execute(new ConfirmOrderCompletionCommand(10n, 2n, {})),
     ).rejects.toThrow('settlement unavailable');
-    expect(notifications.notifyProviderOrderConfirmed).not.toHaveBeenCalled();
+    expect(notifications.enqueueOrder).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -201,7 +201,7 @@ describe('ConfirmOrderCompletionHandler', () => {
       await expect(result).rejects.toThrow(reason!);
       expect(payments.reconcilePayment).not.toHaveBeenCalled();
       expect(tx.order.updateMany).not.toHaveBeenCalled();
-      expect(notifications.notifyClientReviewRequested).not.toHaveBeenCalled();
+      expect(notifications.enqueueOrder).not.toHaveBeenCalled();
     }
   });
 });

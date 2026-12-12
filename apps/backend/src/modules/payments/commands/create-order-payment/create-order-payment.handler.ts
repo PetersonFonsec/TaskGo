@@ -17,7 +17,7 @@ import {
 } from '@prisma/client';
 
 import { PrismaService } from '../../../../prisma/prisma.service';
-import { NotificationService } from '../../../notification/notification.service';
+import { NotificationOutboxService } from '../../../notification/notification-outbox.service';
 import { toPaymentResponse } from '../../mappers/payment-response.mapper';
 import { PaymentGateway, PixDestination } from '../../payment-gateway';
 import { resolvePlatformFeePct } from '../../platform-fee';
@@ -33,7 +33,7 @@ export class CreateOrderPaymentHandler
     private readonly gateway: PaymentGateway,
     private readonly configService: ConfigService,
     private readonly strategies: SettlementStrategies,
-    private readonly notifications: NotificationService,
+    private readonly notifications: NotificationOutboxService,
   ) {}
 
   async execute({ orderId, clientId, payload }: CreateOrderPaymentCommand) {
@@ -162,7 +162,6 @@ export class CreateOrderPaymentHandler
     const now = new Date();
     const status = gatewayPaymentStatus(gateway.status);
 
-    let scheduled = false;
     const payment = await this.prisma.$transaction(async (tx) => {
       if (order.payment)
         await tx.$queryRaw`SELECT pg_advisory_xact_lock(${order.payment.id})::text`;
@@ -211,27 +210,11 @@ export class CreateOrderPaymentHandler
           where: { id: orderId, status: OrderStatus.AGUARDANDO_PAGAMENTO },
           data: { status: OrderStatus.AGENDADO },
         });
-        scheduled = changed.count === 1;
+        if (changed.count === 1)
+          await this.notifications.enqueueOrder(tx, 'paid', orderId);
       }
       return saved;
     });
-    if (scheduled) {
-      const summary = {
-        id: orderId,
-        serviceTitle: order.service.title,
-        scheduledFor: order.scheduledFor,
-      };
-      void this.notifications.notifyClientPaymentConfirmed(
-        order.client,
-        summary,
-      );
-      const provider = order.service.provider.user;
-      if (provider)
-        void this.notifications.notifyProviderBookingConfirmed(
-          provider,
-          summary,
-        );
-    }
     return toPaymentResponse(payment);
   }
 

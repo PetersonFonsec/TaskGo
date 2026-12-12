@@ -12,7 +12,7 @@ import { OrderStatus, UserType } from '@prisma/client';
 
 import { PrismaService } from '../../../../prisma/prisma.service';
 import { PaymentService } from '../../../payments/payment.service';
-import { NotificationService } from '../../../notification/notification.service';
+import { NotificationOutboxService } from '../../../notification/notification-outbox.service';
 import { ConfirmOrderCompletionCommand } from './confirm-order-completion.command';
 
 @CommandHandler(ConfirmOrderCompletionCommand)
@@ -22,7 +22,7 @@ export class ConfirmOrderCompletionHandler
   constructor(
     private readonly prisma: PrismaService,
     private readonly paymentService: PaymentService,
-    private readonly notifications: NotificationService,
+    private readonly notifications: NotificationOutboxService,
   ) {}
 
   async execute({ orderId, clientId, payload }: ConfirmOrderCompletionCommand) {
@@ -145,16 +145,8 @@ export class ConfirmOrderCompletionHandler
           },
         ],
       });
+      await this.notifications.enqueueOrder(prisma, 'completed', orderId);
       return payment;
-    });
-
-    await this.notifications.notifyProviderOrderConfirmed(
-      order.service.provider.user,
-      orderId,
-    );
-    await this.notifications.notifyClientReviewRequested(order.client, {
-      id: orderId,
-      serviceTitle: order.service.title,
     });
     return {
       id: orderId.toString(),

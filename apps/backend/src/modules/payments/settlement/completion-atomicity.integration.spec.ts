@@ -1,3 +1,5 @@
+import { NotificationOutboxService } from '../../notification/notification-outbox.service';
+import { NotificationService } from '../../notification/notification.service';
 import { integrationDatabase } from '../../../../test/integration-database';
 import { PrismaClient } from '@prisma/client';
 import { ConfirmOrderCompletionHandler } from '../../order/commands/confirm-order-completion/confirm-order-completion.handler';
@@ -108,6 +110,7 @@ describeDatabase(
     });
     afterEach(async () => {
       if (!paymentId) return;
+      await db.notificationOutbox.deleteMany({ where: outboxWhere() });
       await db.paymentSettlement.deleteMany({ where: { paymentId } });
       await db.paymentWebhookEvent.deleteMany({ where: { paymentId } });
       await db.paymentAttempt.deleteMany({ where: { orderId } });
@@ -124,13 +127,16 @@ describeDatabase(
     afterAll(async () => {
       await db?.$disconnect();
     });
-    const notifications = {
-      notifyProviderOrderConfirmed: jest.fn(),
-      notifyClientReviewRequested: jest.fn(),
-      notifyClientPaymentConfirmed: jest.fn(),
-      notifyProviderBookingConfirmed: jest.fn(),
-    };
+    const outboxWhere = () => ({ id: { startsWith: `order/${orderId}/` } });
     function setup(client: unknown = db) {
+      const email = { configured: true, send: jest.fn() };
+      const notifications = new NotificationOutboxService(
+        db as any,
+        new NotificationService(email),
+        email,
+        {} as any,
+        {} as any,
+      );
       const payments = new PaymentService(
         gateway,
         client as any,
@@ -169,7 +175,9 @@ describeDatabase(
       );
       expect(await db.orderCompletion.count({ where: { orderId } })).toBe(0);
       expect(await db.orderTimeline.count({ where: { orderId } })).toBe(0);
-      expect(notifications.notifyClientReviewRequested).not.toHaveBeenCalled();
+      expect(await db.notificationOutbox.count({ where: outboxWhere() })).toBe(
+        0,
+      );
     }
     async function assertSingleCompletion() {
       const order = await db.order.findUniqueOrThrow({
@@ -194,9 +202,15 @@ describeDatabase(
         amountCents: 8800,
         externalId: `taskgo-payment-${paymentId}`,
       });
-      expect(notifications.notifyClientReviewRequested).toHaveBeenCalledTimes(
-        1,
-      );
+      const ids = (
+        await db.notificationOutbox.findMany({ where: outboxWhere() })
+      ).map((job) => job.id);
+      expect(ids.sort()).toEqual([
+        ...['email', 'in-app', 'push'].map(
+          (channel) => `order/${orderId}/completed/${providerId}/${channel}`,
+        ),
+        `order/${orderId}/review/${clientId}/email`,
+      ]);
       expect(gateway.sendTransfer).not.toHaveBeenCalled();
     }
     it('commits order, financial state, completion, timeline and one settlement together', async () => {
@@ -222,6 +236,21 @@ describeDatabase(
       await assertUnchanged();
       await setup().execute();
       await assertSingleCompletion();
+    });
+    it('rolls back the settlement, order and partial outbox on snapshot persistence failure', async () => {
+      let writes = 0;
+      const failing = db.$extends({
+        query: {
+          async $executeRaw({ args, query }) {
+            if (++writes === 2) throw new Error('Injected outbox failure');
+            return query(args);
+          },
+        },
+      });
+      await expect(setup(failing).execute()).rejects.toThrow(
+        'Injected outbox failure',
+      );
+      await assertUnchanged();
     });
     it('rolls back order changes if settlement persistence fails', async () => {
       const failing = db.$extends({

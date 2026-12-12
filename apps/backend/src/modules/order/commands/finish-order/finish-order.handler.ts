@@ -7,14 +7,14 @@ import { CommandHandler, ICommandHandler } from '@nestjs/cqrs';
 import { OrderStatus, UserType } from '@prisma/client';
 
 import { PrismaService } from '../../../../prisma/prisma.service';
-import { NotificationService } from '../../../notification/notification.service';
+import { NotificationOutboxService } from '../../../notification/notification-outbox.service';
 import { FinishOrderCommand } from './finish-order.command';
 
 @CommandHandler(FinishOrderCommand)
 export class FinishOrderHandler implements ICommandHandler<FinishOrderCommand> {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly notifications: NotificationService,
+    private readonly notifications: NotificationOutboxService,
   ) {}
 
   async execute({ orderId, providerId, payload }: FinishOrderCommand) {
@@ -137,12 +137,8 @@ export class FinishOrderHandler implements ICommandHandler<FinishOrderCommand> {
           })),
         });
       }
+      await this.notifications.enqueueOrder(prisma, 'finished', orderId);
       return result;
-    });
-
-    void this.notifications.notifyClientServiceFinished(order.client, {
-      id: orderId,
-      serviceTitle: order.service.title,
     });
     return {
       id: updated.id.toString(),

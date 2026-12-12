@@ -8,7 +8,7 @@ import { OrderStatus, PaymentStatus } from '@prisma/client';
 
 import { PrismaService } from '../../../../prisma/prisma.service';
 import { PaymentService } from '../../../payments/payment.service';
-import { NotificationService } from '../../../notification/notification.service';
+import { NotificationOutboxService } from '../../../notification/notification-outbox.service';
 import { cancellationDescription } from '../../cancellation-reasons';
 import { CancelOrderByProviderCommand } from './cancel-order-by-provider.command';
 
@@ -19,7 +19,7 @@ export class CancelOrderByProviderHandler
   constructor(
     private readonly prisma: PrismaService,
     private readonly payments: PaymentService,
-    private readonly notifications: NotificationService,
+    private readonly notifications: NotificationOutboxService,
   ) {}
 
   async execute({
@@ -55,31 +55,34 @@ export class CancelOrderByProviderHandler
     const canceledPayment = order.payment
       ? await this.payments.cancelPayment(order.payment)
       : null;
-    const updated = await this.prisma.order.update({
-      where: { id: orderId, status: { in: cancellable } },
-      data: {
-        status: OrderStatus.CANCELADO,
-        cancellationReason: payload.reason,
-        cancellationNote: note,
-        orderTimeline: {
-          create: {
-            event: 'CANCELED',
-            description: cancellationDescription(payload.reason, note),
-            createdBy: 'PRESTADOR',
-            createdAt: new Date(),
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.order.update({
+        where: { id: orderId, status: { in: cancellable } },
+        data: {
+          status: OrderStatus.CANCELADO,
+          cancellationReason: payload.reason,
+          cancellationNote: note,
+          orderTimeline: {
+            create: {
+              event: 'CANCELED',
+              description: cancellationDescription(payload.reason, note),
+              createdBy: 'PRESTADOR',
+              createdAt: new Date(),
+            },
           },
         },
-      },
-    });
+      });
 
-    void this.notifications.notifyClientOrderCanceledByProvider(
-      order.client,
-      { id: orderId, serviceTitle: order.service.title },
-      {
-        refused: order.status === OrderStatus.AGUARDANDO_APROVACAO,
-        refunded: canceledPayment?.status === PaymentStatus.REEMBOLSADO,
-      },
-    );
-    return updated;
+      await this.notifications.enqueueOrder(
+        tx,
+        {
+          kind: 'canceled',
+          refused: order.status === OrderStatus.AGUARDANDO_APROVACAO,
+          refunded: canceledPayment?.status === PaymentStatus.REEMBOLSADO,
+        },
+        orderId,
+      );
+      return updated;
+    });
   }
 }
