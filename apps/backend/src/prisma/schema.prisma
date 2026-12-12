@@ -780,5 +780,11 @@ model NotificationOutbox {
   leaseToken String? @map("lease_token")
   deliveredAt DateTime? @db.Timestamptz(6) @map("delivered_at")
   createdAt DateTime @default(now()) @db.Timestamptz(6) @map("created_at")
+  pushPendingDevices Json? @map("push_pending_devices")
+  emailFirstAttemptAt DateTime? @db.Timestamptz(6) @map("email_first_attempt_at")
+  emailTransport String? @map("email_transport")
+  emailLastError String? @map("email_last_error")
+  emailAmbiguousAt DateTime? @db.Timestamptz(6) @map("email_ambiguous_at")
+  emailReviewAt DateTime? @db.Timestamptz(6) @map("email_review_at")
   @@map("notification_outbox")
 }

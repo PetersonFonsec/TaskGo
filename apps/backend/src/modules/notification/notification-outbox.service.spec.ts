@@ -1,4 +1,7 @@
-import { NotificationOutboxService } from './notification-outbox.service';
+import {
+  NotificationOutboxService,
+  OrderEvent,
+} from './notification-outbox.service';
 import { NotificationService } from './notification.service';
 
 describe('Notification outbox', () => {
@@ -30,22 +33,72 @@ describe('Notification outbox', () => {
       config as any,
     );
   });
-  it('records each channel snapshot using the caller transaction without sending', async () => {
-    const tx = {
-      order: {
-        findUniqueOrThrow: jest.fn().mockResolvedValue({
-          scheduledFor: null,
-          client: { id: 1n, email: 'client@test', name: 'Client' },
-          service: {
-            title: 'Cleaning',
-            provider: {
-              user: { id: 7n, email: 'provider@test', name: 'Provider' },
-            },
+  const transaction = () => ({
+    order: {
+      findUniqueOrThrow: jest.fn().mockResolvedValue({
+        scheduledFor: null,
+        client: { id: 1n, email: 'client@test', name: 'Client' },
+        service: {
+          title: 'Cleaning',
+          provider: {
+            user: { id: 7n, email: 'provider@test', name: 'Provider' },
           },
-        }),
-      },
-      $executeRaw: jest.fn().mockResolvedValue(1),
-    };
+        },
+      }),
+    },
+    $executeRaw: jest.fn().mockResolvedValue(1),
+  });
+
+  it.each<[OrderEvent, string[]]>([
+    ['accepted', ['order-accepted']],
+    [{ kind: 'canceled', refused: true, refunded: false }, ['order-refused']],
+    [{ kind: 'canceled', refused: false, refunded: true }, ['order-canceled']],
+    [
+      { kind: 'expired', waitingFor: 'PROVIDER' },
+      ['order-expired', 'order-expired'],
+    ],
+    [
+      { kind: 'expired', waitingFor: 'PAYMENT' },
+      ['order-expired', 'order-expired'],
+    ],
+    ['finished', ['service-finished']],
+    ['paid', ['payment-confirmed', 'booking-confirmed']],
+    ['completed', ['completion-confirmed', 'review']],
+  ])(
+    'snapshots the intended channels and recipients for %j',
+    async (event, categories) => {
+      const tx = transaction();
+      await service.enqueueOrder(tx as any, event, 42n);
+      const jobs = tx.$executeRaw.mock.calls.map(([, id, channel, data]) => ({
+        id,
+        channel,
+        ...JSON.parse(data),
+      }));
+      const emails = jobs.filter((j) => j.channel === 'email');
+      expect(emails.map((j) => j.email.category)).toEqual(categories);
+      expect(new Set(jobs.map((j) => j.id)).size).toBe(jobs.length);
+      for (const [index, job] of emails.entries()) {
+        const provider = event === 'completed' ? index === 0 : index === 1;
+        expect(job.email.to).toBe(provider ? 'provider@test' : 'client@test');
+        expect(job.userId).toBe(provider ? '7' : '1');
+        expect(
+          jobs.filter((j) => j.userId === job.userId).map((j) => j.channel),
+        ).toEqual(
+          job.email.category === 'review'
+            ? ['email']
+            : ['email', 'push', 'in-app'],
+        );
+        if (job.email.category === 'order-expired')
+          expect(job.inAppBody).toContain('Cleaning');
+        if (job.email.category === 'order-canceled')
+          expect(job.email.text).toContain('estornado');
+      }
+      expect(email.send).not.toHaveBeenCalled();
+      expect(push.sendToUserOrThrow).not.toHaveBeenCalled();
+    },
+  );
+  it('records each channel snapshot using the caller transaction without sending', async () => {
+    const tx = transaction();
     await service.enqueueOrder(tx as any, 'requested', 42n);
     expect(tx.$executeRaw).toHaveBeenCalledTimes(3);
     expect(tx.$executeRaw.mock.calls.map((args) => args[1])).toEqual([

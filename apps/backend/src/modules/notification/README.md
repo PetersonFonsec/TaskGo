@@ -6,10 +6,13 @@ production URLs fail configuration.
 
 ## Durable order notifications
 
-Creation and provider departure call NotificationOutboxService.enqueueOrder in
-the order/timeline transaction. Each event has separate email, push and in-app
-jobs with recipient/content snapshots. Existing events are not backfilled.
-Other events retain best-effort delivery.
+The same transaction records the transition, timeline and notification intents.
+Creation targets the provider. Acceptance, refusal/cancellation by the provider,
+departure and completion by the provider target the client. Payment confirmation
+(checkout or reconciliation) and expiration target both parties. Client confirmation
+queues a provider notice and an email-only review invitation to the client.
+Other notices use independent email, push and in-app jobs. IDs include the order,
+event, recipient and channel. No historical events are backfilled.
 
 Outside NODE_ENV=test, NotificationModule polls every five seconds, processes at
 most 25 jobs per cycle, claims one at a time with SKIP LOCKED and renews a
@@ -20,12 +23,13 @@ NOTIFICATION_OUTBOX_ENABLED=false to pause consumption (enqueue continues).
 Apply the migration before deploying writers/worker. Tests call runOnce().
 
 In-app uses a unique event_key, preventing duplicates after a crash between
-insert and acknowledgment. Email uses a stable idempotency key; protection depends
-on transport/provider and retention window. SMTP and FCM cannot guarantee
-exactly-once: a crash/timeout after external send but before acknowledgment can
-resend. Push data includes eventId for consumer deduplication. Partial multi-device
-failure can retry already successful devices. Delivery is at-least-once.
-Missing email transport and failed push deliveries remain pending.
+insert and acknowledgment. Push retries recheck live sessions and only target
+pending devices after a recorded result. A crash before recording an external
+response can still cause duplicate delivery. See [push retries](../push/README.md).
+
+Email retries reuse the job ID. Inspect email_review_at and email_last_error for
+terminal failures separately from pending jobs. See [email retry limits and
+retention](../../../../../docs/email-notifications.md) before rollout or replay.
 
 Monitor pending count, oldest created_at/available_at and attempts in
 notification_outbox. Investigate recurring deferred-delivery logs. Logs omit
