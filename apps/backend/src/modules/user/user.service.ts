@@ -34,7 +34,7 @@ import { UserVerificationService } from './user-verification.service';
 @Injectable()
 export class UserService extends PaginationService<User> {
   constructor(
-    public prisma: PrismaService,
+    private readonly prisma: PrismaService,
     private readonly userVerificationService: UserVerificationService,
   ) {
     super(prisma.user as unknown as PaginationDelegate<User>, {

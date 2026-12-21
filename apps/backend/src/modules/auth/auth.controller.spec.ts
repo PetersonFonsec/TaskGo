@@ -1,3 +1,7 @@
+import { RequestMethod } from '@nestjs/common';
+import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
+import { IS_PUBLIC_KEY } from '../../shared/decorators/public.decorator';
+import { CUSTOMER_ROLES_KEY } from '../../shared/decorators/roles.decorator';
 import { TestingModule, Test } from '@nestjs/testing';
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
 import type { PublicUserProfile } from '@taskgo/shared';
@@ -131,6 +135,18 @@ describe('Auth Controller', () => {
 });
 
 describe('provider dashboard identity', () => {
+  it('keeps GET /auth/provider-home restricted to authenticated providers', () => {
+    const route = AuthController.prototype.providerHome;
+    expect(Reflect.getMetadata(PATH_METADATA, AuthController)).toBe('auth');
+    expect(Reflect.getMetadata(PATH_METADATA, route)).toBe('provider-home');
+    expect(Reflect.getMetadata(METHOD_METADATA, route)).toBe(RequestMethod.GET);
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, AuthController)).not.toBe(true);
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, route)).not.toBe(true);
+    expect(Reflect.getMetadata(CUSTOMER_ROLES_KEY, route)).toEqual([
+      'PRESTADOR',
+    ]);
+  });
+
   it('uses the authenticated provider id for the fresh query', async () => {
     const dashboard = {
       getForProvider: jest.fn().mockResolvedValue({ pendingRequests: [] }),

@@ -1,3 +1,8 @@
+import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { AdminAuthGuard } from '../admin/auth/admin-auth.guard';
+import { AdminRolesGuard } from '../admin/authorization/admin-roles.guard';
+import { ADMIN_CAPABILITIES_KEY } from '../admin/authorization/admin-roles.decorator';
+import { AdminCapability } from '../admin/authorization/admin-permissions';
 import {
   BadRequestException,
   ConflictException,
@@ -17,7 +22,7 @@ describe('AdminCategoryServicesController', () => {
   const category = { findUnique: jest.fn() };
   const subcategory = {
     findMany: jest.fn(),
-    findFirst: jest.fn(),
+
     create: jest.fn(),
     update: jest.fn(),
     delete: jest.fn(),
@@ -33,7 +38,7 @@ describe('AdminCategoryServicesController', () => {
   beforeEach(() => {
     jest.resetAllMocks();
     category.findUnique.mockResolvedValue(limpeza);
-    subcategory.findFirst.mockResolvedValue(null);
+    subcategory.delete.mockResolvedValue({ id: 5n });
     subcategory.create.mockResolvedValue({ id: 1n });
     subcategory.update.mockResolvedValue({ id: 5n });
   });
@@ -87,7 +92,6 @@ describe('AdminCategoryServicesController', () => {
   });
 
   it('maps a concurrent rename conflict to HTTP 409', async () => {
-    subcategory.findFirst.mockResolvedValue({ id: 5n, categoryId: 12n });
     subcategory.update.mockRejectedValue({ code: 'P2002' });
     await expect(
       controller.update('12', '5', { name: 'FAXINA' }),
@@ -103,9 +107,6 @@ describe('AdminCategoryServicesController', () => {
   });
 
   it('updates only the sent fields of a service of that category', async () => {
-    subcategory.findFirst
-      .mockResolvedValueOnce({ id: 5n, categoryId: 12n })
-      .mockResolvedValueOnce(null);
     await controller.update('12', '5', {
       name: 'Diarista',
       description: '',
@@ -113,28 +114,51 @@ describe('AdminCategoryServicesController', () => {
     });
     expect(subcategory.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 5n },
+        where: { id: 5n, categoryId: 12n },
         data: { name: 'Diarista', description: null, isActive: false },
       }),
     );
   });
 
+  it('requires catalog permissions and both administrative guards', () => {
+    expect(
+      Reflect.getMetadata(GUARDS_METADATA, AdminCategoryServicesController),
+    ).toEqual([AdminAuthGuard, AdminRolesGuard]);
+    expect(
+      Reflect.getMetadata(
+        ADMIN_CAPABILITIES_KEY,
+        AdminCategoryServicesController,
+      ),
+    ).toEqual([AdminCapability.ManageCatalog]);
+  });
+
   it('does not touch a service from another category', async () => {
+    subcategory.update.mockRejectedValueOnce({ code: 'P2025' });
+    subcategory.delete.mockRejectedValueOnce({ code: 'P2025' });
+
     await expect(
       controller.update('12', '5', { isActive: false }),
     ).rejects.toBeInstanceOf(NotFoundException);
     await expect(controller.remove('12', '5')).rejects.toBeInstanceOf(
       NotFoundException,
     );
+  });
+
+  it('rejects invalid identifiers before writing', async () => {
+    await expect(
+      controller.update('abc', '5', { isActive: false }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(controller.remove('12', '0')).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
     expect(subcategory.update).not.toHaveBeenCalled();
     expect(subcategory.delete).not.toHaveBeenCalled();
   });
 
   it('removes a service of the category', async () => {
-    subcategory.findFirst.mockResolvedValue({ id: 5n, categoryId: 12n });
     await controller.remove('12', '5');
     expect(subcategory.delete).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 5n } }),
+      expect.objectContaining({ where: { id: 5n, categoryId: 12n } }),
     );
   });
 

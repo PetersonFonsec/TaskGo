@@ -1,3 +1,8 @@
+import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { AdminAuthGuard } from '../admin/auth/admin-auth.guard';
+import { AdminRolesGuard } from '../admin/authorization/admin-roles.guard';
+import { ADMIN_CAPABILITIES_KEY } from '../admin/authorization/admin-roles.decorator';
+import { AdminCapability } from '../admin/authorization/admin-permissions';
 import { OrderDisputesService } from './order-disputes.service';
 import {
   OrderDisputesController,
@@ -21,6 +26,7 @@ describe('Order disputes', () => {
         }),
       },
       orderDispute: {
+        findMany: jest.fn(),
         findFirst: jest.fn().mockResolvedValue(null),
         create: jest.fn().mockResolvedValue({ id: 5n }),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -58,6 +64,27 @@ describe('Order disputes', () => {
       'não encontrado',
     );
     expect(tx.orderDispute.create).not.toHaveBeenCalled();
+  });
+  it('keeps both admin endpoints behind authentication and dispute permissions', () => {
+    expect(
+      Reflect.getMetadata(GUARDS_METADATA, AdminOrderDisputesController),
+    ).toEqual([AdminAuthGuard, AdminRolesGuard]);
+    expect(
+      Reflect.getMetadata(ADMIN_CAPABILITIES_KEY, AdminOrderDisputesController),
+    ).toEqual([AdminCapability.ManageDisputes]);
+  });
+  it('does not list disputes for an unrelated account', async () => {
+    const { tx, controller } = setup();
+    tx.order.findFirst.mockResolvedValue(null);
+    await expect(controller.list(1n, actor)).rejects.toThrow('não encontrado');
+    expect(tx.order.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: 1n,
+        OR: [{ clientId: 2n }, { service: { providerId: 2n } }],
+      },
+      select: { id: true },
+    });
+    expect(tx.orderDispute.findMany).not.toHaveBeenCalled();
   });
   it('returns the existing active case on retry', async () => {
     const { tx, controller } = setup();
