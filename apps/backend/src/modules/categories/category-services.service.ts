@@ -59,10 +59,9 @@ export class CategoryServicesService {
     serviceId: string,
     body: AdminUpdateCategoryServiceDto,
   ) {
-    const current = await this.service(categoryId, serviceId);
     return this.prisma.subcategory
       .update({
-        where: { id: current.id },
+        where: serviceKey(categoryId, serviceId),
         data: {
           ...(body.name !== undefined ? { name: body.name } : {}),
           ...(body.description !== undefined
@@ -75,7 +74,7 @@ export class CategoryServicesService {
         },
         select: SERVICE_FIELDS,
       })
-      .catch(rethrowSubcategoryConflict);
+      .catch(rethrowMutationError);
   }
 
   /**
@@ -83,11 +82,12 @@ export class CategoryServicesService {
    * prestadores já criaram a partir dele são cópias e continuam intactos.
    */
   async remove(categoryId: string, serviceId: string) {
-    const current = await this.service(categoryId, serviceId);
-    return this.prisma.subcategory.delete({
-      where: { id: current.id },
-      select: SERVICE_FIELDS,
-    });
+    return this.prisma.subcategory
+      .delete({
+        where: serviceKey(categoryId, serviceId),
+        select: SERVICE_FIELDS,
+      })
+      .catch(rethrowMutationError);
   }
 
   private async category(value: string) {
@@ -98,18 +98,19 @@ export class CategoryServicesService {
     if (!category) throw new NotFoundException('Categoria não encontrada.');
     return category;
   }
+}
 
-  private async service(categoryId: string, serviceId: string) {
-    const service = await this.prisma.subcategory.findFirst({
-      where: {
-        id: parseId(serviceId, 'Serviço inválido.'),
-        categoryId: parseId(categoryId, 'Categoria inválida.'),
-      },
-      select: { id: true, categoryId: true },
-    });
-    if (!service) throw new NotFoundException('Serviço não encontrado.');
-    return service;
-  }
+function serviceKey(categoryId: string, serviceId: string) {
+  return {
+    id: parseId(serviceId, 'Serviço inválido.'),
+    categoryId: parseId(categoryId, 'Categoria inválida.'),
+  };
+}
+
+function rethrowMutationError(error: unknown): never {
+  if ((error as { code?: string } | null)?.code === 'P2025')
+    throw new NotFoundException('Serviço não encontrado.');
+  return rethrowSubcategoryConflict(error);
 }
 
 function parseId(value: string, message: string): bigint {

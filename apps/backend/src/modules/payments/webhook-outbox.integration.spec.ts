@@ -63,7 +63,10 @@ suite('Payment webhook and notification outbox (PostgreSQL)', () => {
     }
   });
 
-  async function fixture(producer: NotificationOutboxService) {
+  async function fixture(
+    producer: NotificationOutboxService,
+    chargeStatus = 'paid',
+  ) {
     const user = (type: 'CLIENTE' | 'PRESTADOR') => ({
       name: type,
       type,
@@ -106,7 +109,7 @@ suite('Payment webhook and notification outbox (PostgreSQL)', () => {
       getCharge: jest.fn().mockResolvedValue({
         id: chargeId,
         order: { id: chargeId },
-        status: 'paid',
+        status: chargeStatus,
         amount: 10000,
       }),
       createPixPayment: jest.fn(),
@@ -140,8 +143,27 @@ suite('Payment webhook and notification outbox (PostgreSQL)', () => {
         where: { id: order.id },
         include: { payment: true, orderTimeline: true },
       });
-    return { order, event, webhooks, jobs, snapshot };
+    return { order, event, webhooks, jobs, snapshot, gateway };
   }
+
+  it('keeps the order unpaid when a completion event disagrees with the gateway', async () => {
+    const { webhooks, event, gateway, jobs, snapshot } = await fixture(
+      outbox(),
+      'pending',
+    );
+    const notification = {
+      ...event,
+      data: { transparent: { ...event.data.transparent, status: 'PAID' } },
+    };
+    await webhooks.process(notification);
+    expect(gateway.getCharge).toHaveBeenCalledWith(event.data.transparent.id);
+    expect(await snapshot()).toMatchObject({
+      status: 'AGUARDANDO_PAGAMENTO',
+      payment: { status: 'PENDENTE' },
+      orderTimeline: [],
+    });
+    expect(await jobs()).toEqual([]);
+  });
 
   it('rolls back the charge, scheduling and both sets of delivery intents together', async () => {
     const producer = outbox();

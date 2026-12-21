@@ -1,5 +1,5 @@
 import { integrationDatabase } from '../../../test/integration-database';
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -156,6 +156,22 @@ describeDatabase('Subcategory normalized-name uniqueness (PostgreSQL)', () => {
     expect(rows.filter(({ name }) => name.startsWith('Original'))).toHaveLength(
       1,
     );
+  });
+
+  it('scopes updates and deletes to the parent category', async () => {
+    const item = await service.create('1', { name: 'Faxina' });
+    const id = item.id.toString();
+    await expect(
+      service.update('2', id, { name: 'Nova' }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.remove('2', id)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(
+      await prisma.subcategory.findUnique({ where: { id: item.id } }),
+    ).toMatchObject({ categoryId: 1n, name: 'Faxina' });
+    await service.remove('1', id);
+    expect(await prisma.subcategory.count()).toBe(0);
   });
 
   it('enforces the constraint for direct writers and inactive records', async () => {

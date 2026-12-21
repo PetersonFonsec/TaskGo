@@ -2,6 +2,8 @@ import { integrationDatabase } from '../../../../test/integration-database';
 import { PrismaClient } from '@prisma/client';
 import { SettlementService } from './settlement.service';
 import { PaymentService } from '../payment.service';
+import { PayoutDestinationService } from '../payout-destination.service';
+import { PrismaService } from '../../../prisma/prisma.service';
 import { CreateOrderPaymentHandler } from '../commands/create-order-payment/create-order-payment.handler';
 import { SettlementStrategies } from './settlement-strategies';
 import { PixTransferStrategy } from './pix-transfer.strategy';
@@ -120,6 +122,42 @@ describeDatabase('AbacatePay concurrency with PostgreSQL', () => {
   });
   afterAll(async () => {
     await db?.$disconnect();
+  });
+  it('restricts profile and history to providers and preserves both financial snapshots', async () => {
+    const destinations = new PayoutDestinationService(db as PrismaService);
+    const owner = providerId.toString();
+    const customer = clientId.toString();
+    const next = { key: 'changed@example.test', type: 'EMAIL' as const };
+    await expect(destinations.get(customer)).rejects.toThrow(
+      'apenas para prestadores',
+    );
+    await expect(destinations.settlements(customer)).rejects.toThrow(
+      'apenas para prestadores',
+    );
+    await expect(destinations.save(customer, next)).rejects.toThrow(
+      'apenas para prestadores',
+    );
+    await destinations.save(owner, { ...next, key: ' changed@example.test ' });
+    await expect(destinations.get(owner)).resolves.toEqual(next);
+    await expect(destinations.settlements(owner)).resolves.toEqual([
+      {
+        orderId: orderId.toString(),
+        amount: 88,
+        status: 'READY',
+        completedAt: null,
+      },
+    ]);
+    const original = { key: 'original@example.test', type: 'EMAIL' };
+    await expect(
+      db.payment.findUniqueOrThrow({ where: { id: paymentId } }),
+    ).resolves.toMatchObject({
+      settlementDestination: original,
+    });
+    await expect(
+      db.paymentSettlement.findUniqueOrThrow({ where: { paymentId } }),
+    ).resolves.toMatchObject({
+      destination: original,
+    });
   });
   it('two replicas send once and retain the original destination', async () => {
     await db.providerPayoutProfile.update({

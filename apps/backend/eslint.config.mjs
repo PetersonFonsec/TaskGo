@@ -31,6 +31,26 @@ export default tseslint.config(
     },
   },
   {
+    files: ['src/**/*.service.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: [
+            'TSParameterProperty[parameter.typeAnnotation.typeAnnotation.typeName.name=/^(PrismaService|PrismaClient)$/]',
+            'PropertyDefinition[typeAnnotation.typeAnnotation.typeName.name=/^(PrismaService|PrismaClient)$/]',
+          ]
+            .map(
+              (field) =>
+                field + ":not([accessibility='private'][readonly=true])",
+            )
+            .join(', '),
+          message: 'Keep Prisma dependencies private readonly in services.',
+        },
+      ],
+    },
+  },
+  {
     files: ['src/**/*.controller.ts'],
     // The health probe is an infrastructure endpoint, not a business controller.
     ignores: ['src/app.controller.ts'],
